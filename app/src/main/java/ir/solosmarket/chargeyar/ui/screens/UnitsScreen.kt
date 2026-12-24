@@ -1,0 +1,272 @@
+package ir.solosmarket.chargeyar.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import ir.solosmarket.chargeyar.data.UnitEntity
+import ir.solosmarket.chargeyar.logic.Split
+import ir.solosmarket.chargeyar.ui.AppViewModel
+import ir.solosmarket.chargeyar.ui.ConfirmDialog
+import ir.solosmarket.chargeyar.ui.Danger
+import ir.solosmarket.chargeyar.ui.EmptyState
+import ir.solosmarket.chargeyar.ui.LocalRial
+import ir.solosmarket.chargeyar.ui.ScreenHeader
+import ir.solosmarket.chargeyar.ui.StatusChip
+import ir.solosmarket.chargeyar.ui.Success
+import ir.solosmarket.chargeyar.util.Fmt
+
+@Composable
+fun UnitsScreen(vm: AppViewModel) {
+    val units by vm.units.collectAsState()
+    val cats by vm.cats.collectAsState()
+    val exps by vm.expenses.collectAsState()
+    val pays by vm.payments.collectAsState()
+    val periods by vm.periods.collectAsState()
+    val rial = LocalRial.current
+
+    var editing by remember { mutableStateOf<UnitEntity?>(null) }
+    var showAdd by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<UnitEntity?>(null) }
+
+    val debt = Split.overallDebt(periods, units, exps.map { it.e }, cats, pays)
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            ScreenHeader("واحدها", "اطلاعات واحدها: متراژ، نفرات، مالک و وضعیت بدهی")
+            if (units.isEmpty()) {
+                EmptyState(Icons.Filled.Home, "هنوز واحدی ثبت نشده است. با دکمه + اولین واحد را اضافه کنید.")
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(units, key = { it.id }) { u ->
+                        val d = debt[u.id] ?: 0L
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                                    ) {
+                                        Text(
+                                            Fmt.toFa(u.number),
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "واحد " + Fmt.toFa(u.number) +
+                                                    (if (u.floor.isNotBlank()) " — طبقه " + Fmt.toFa(u.floor) else ""),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            (if (u.ownerName.isNotBlank()) u.ownerName + " | " else "") +
+                                                    "متراژ: " + Fmt.toFa(Fmt.num(u.area.toLong())) +
+                                                    " | نفرات: " + Fmt.toFa(u.residents.toString()),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (d > 0) {
+                                        StatusChip("بدهکار: " + Fmt.money(d, rial), Danger)
+                                    } else if (d < 0) {
+                                        StatusChip("بستانکار: " + Fmt.money(-d, rial), Success)
+                                    } else {
+                                        StatusChip("تسویه", MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                if (u.phone.isNotBlank() || u.parking > 0 || u.storage > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        listOfNotNull(
+                                            if (u.phone.isNotBlank()) "تلفن: " + Fmt.toFa(u.phone) else null,
+                                            if (u.parking > 0) "پارکینگ: " + Fmt.toFa(u.parking.toString()) else null,
+                                            if (u.storage > 0) "انباری: " + Fmt.toFa(u.storage.toString()) else null
+                                        ).joinToString(" | "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = { editing = u }) { Text("ویرایش") }
+                                    IconButton(onClick = { deleting = u }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = Danger)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = { showAdd = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            containerColor = MaterialTheme.colorScheme.primary
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = "افزودن واحد", tint = Color.White)
+        }
+    }
+
+    if (showAdd) {
+        UnitDialog(null, onDismiss = { showAdd = false }, onSave = { vm.saveUnit(it); showAdd = false })
+    }
+    if (editing != null) {
+        UnitDialog(editing, onDismiss = { editing = null }, onSave = { vm.saveUnit(it); editing = null })
+    }
+    if (deleting != null) {
+        ConfirmDialog(
+            title = "حذف واحد",
+            text = "واحد " + Fmt.toFa(deleting!!.number) + " و همه پرداخت‌های ثبت‌شده آن حذف می‌شود. مطمئن هستید؟",
+            onConfirm = { vm.deleteUnit(deleting!!.id) },
+            onDismiss = { deleting = null }
+        )
+    }
+}
+
+@Composable
+private fun UnitDialog(initial: UnitEntity?, onDismiss: () -> Unit, onSave: (UnitEntity) -> Unit) {
+    var number by remember { mutableStateOf(initial?.number ?: "") }
+    var floor by remember { mutableStateOf(initial?.floor ?: "") }
+    var owner by remember { mutableStateOf(initial?.ownerName ?: "") }
+    var phone by remember { mutableStateOf(initial?.phone ?: "") }
+    var area by remember { mutableStateOf(if (initial != null && initial.area > 0) trimNum(initial.area) else "") }
+    var residents by remember { mutableStateOf(initial?.residents?.toString() ?: "1") }
+    var parking by remember { mutableStateOf(if (initial != null && initial.parking > 0) initial.parking.toString() else "") }
+    var storage by remember { mutableStateOf(if (initial != null && initial.storage > 0) initial.storage.toString() else "") }
+    var notes by remember { mutableStateOf(initial?.notes ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "افزودن واحد" else "ویرایش واحد") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = number, onValueChange = { number = it },
+                    label = { Text("شماره واحد *") }, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = floor, onValueChange = { floor = it },
+                    label = { Text("طبقه") }, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = owner, onValueChange = { owner = it },
+                    label = { Text("نام مالک / ساکن") }, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone, onValueChange = { phone = it },
+                    label = { Text("تلفن") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = area, onValueChange = { area = it },
+                    label = { Text("متراژ (متر مربع)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = residents, onValueChange = { residents = it },
+                    label = { Text("تعداد نفرات ساکن") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = parking, onValueChange = { parking = it },
+                    label = { Text("تعداد پارکینگ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = storage, onValueChange = { storage = it },
+                    label = { Text("تعداد انباری") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes, onValueChange = { notes = it },
+                    label = { Text("یادداشت") }, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = number.isNotBlank(),
+                onClick = {
+                    onSave(
+                        UnitEntity(
+                            id = initial?.id ?: 0,
+                            number = number.trim(),
+                            floor = floor.trim(),
+                            ownerName = owner.trim(),
+                            phone = phone.trim(),
+                            area = area.filter { it in '0'..'9' || it == '.' }.toDoubleOrNull() ?: 0.0,
+                            residents = Fmt.parse(residents).toInt().coerceAtLeast(0),
+                            parking = Fmt.parse(parking).toInt(),
+                            storage = Fmt.parse(storage).toInt(),
+                            notes = notes.trim()
+                        )
+                    )
+                }
+            ) { Text("ذخیره") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
+    )
+}
+
+private fun trimNum(d: Double): String {
+    val i = d.toLong()
+    return if (d == i.toDouble()) i.toString() else d.toString()
+}
