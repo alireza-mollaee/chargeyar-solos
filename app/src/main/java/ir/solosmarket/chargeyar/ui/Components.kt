@@ -140,8 +140,8 @@ fun SectionCard(
 fun MoneyField(
     label: String,
     value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onValueChange: (String) -> Unit
 ) {
     OutlinedTextField(
         value = value,
@@ -157,8 +157,8 @@ fun LabeledDropdown(
     label: String,
     options: List<String>,
     selected: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelect: (Int) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     Column(modifier = modifier) {

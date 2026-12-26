@@ -272,6 +272,7 @@ private fun FullReport(vm: AppViewModel) {
     val incomes by vm.incomes.collectAsState()
     val periods by vm.periods.collectAsState()
     val settings by vm.settings.collectAsState()
+    val fixedHist by vm.fixedList.collectAsState()
     val rial = LocalRial.current
     val ctx = LocalContext.current
 
@@ -308,7 +309,10 @@ private fun FullReport(vm: AppViewModel) {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            val debt = Split.overallDebt(periods, units, expList, cats, pays)
+            val debt = Split.overallDebt(
+                periods, units, expList, cats, pays,
+                settings?.fixedChargeOn ?: false, fixedHist
+            )
             units.forEach { u ->
                 val d = debt[u.id] ?: 0L
                 Text(
@@ -328,7 +332,8 @@ private fun FullReport(vm: AppViewModel) {
                         "گزارش کامل ساختمان",
                         Printer.fullHtml(
                             settings, units, cats, expList, pays, incomes, periods,
-                            fund, monthLabel, monthIncome, monthExpense
+                            fund, monthLabel, monthIncome, monthExpense,
+                            settings?.fixedChargeOn ?: false, fixedHist
                         )
                     )
                 },

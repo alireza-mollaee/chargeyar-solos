@@ -52,6 +52,9 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
     val incomes by vm.incomes.collectAsState()
     val periods by vm.periods.collectAsState()
     val settings by vm.settings.collectAsState()
+    val bankAcc by vm.bankAccount.collectAsState()
+    val bankTxs by vm.bankTxs.collectAsState()
+    val fixedHist by vm.fixedList.collectAsState()
     val rial = LocalRial.current
 
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -64,7 +67,10 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
             incomes.filter { it.epochDay >= mRange.first && it.epochDay < mRange.second }.sumOf { it.amount }
     val monthExpense = expList.filter { it.epochDay >= mRange.first && it.epochDay < mRange.second }.sumOf { it.amount }
 
-    val debt = Split.overallDebt(periods, units, expList, cats, pays)
+    val debt = Split.overallDebt(
+        periods, units, expList, cats, pays,
+        settings?.fixedChargeOn ?: false, fixedHist
+    )
     val debtors = units.filter { (debt[it.id] ?: 0L) > 0 }
         .sortedByDescending { debt[it.id] ?: 0L }.take(5)
     val creditors = units.filter { (debt[it.id] ?: 0L) < 0 }
@@ -150,6 +156,45 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
             }
         }
         Spacer(Modifier.height(12.dp))
+
+        val acc = bankAcc ?: ir.solosmarket.chargeyar.data.BankAccount(id = 1)
+        if (acc.bankName.isNotBlank()) {
+            val mRangeBank = remember(today) { Jalali.monthRange(today) }
+            val bankIn = bankTxs.filter { it.kind == ir.solosmarket.chargeyar.data.BankTxKind.DEPOSIT &&
+                it.epochDay >= mRangeBank.first && it.epochDay < mRangeBank.second }.sumOf { it.amount }
+            val bankOut = bankTxs.filter { it.kind == ir.solosmarket.chargeyar.data.BankTxKind.WITHDRAW &&
+                it.epochDay >= mRangeBank.first && it.epochDay < mRangeBank.second }.sumOf { it.amount }
+            val bankBalance = acc.startBalance +
+                    bankTxs.filter { it.kind == ir.solosmarket.chargeyar.data.BankTxKind.DEPOSIT }.sumOf { it.amount } -
+                    bankTxs.filter { it.kind == ir.solosmarket.chargeyar.data.BankTxKind.WITHDRAW }.sumOf { it.amount }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF2980B9))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "حساب بانکی — بانک " + acc.bankName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                    Text(
+                        Fmt.money(bankBalance, rial),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        "واریز این ماه: " + Fmt.money(bankIn, rial) + " | برداشت این ماه: " + Fmt.money(bankOut, rial),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                    TextButton(onClick = { nav.navigate("bank") }) {
+                        Text("مشاهده گردش حساب", color = Color.White)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
 
         if (lastPeriod != null) {
             Card(
@@ -252,6 +297,11 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
         }
         Spacer(Modifier.height(12.dp))
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { nav.navigate("calendar") }, modifier = Modifier.weight(1f)) { Text("تقویم وقایع") }
+            OutlinedButton(onClick = { nav.navigate("bank") }, modifier = Modifier.weight(1f)) { Text("حساب بانکی") }
+        }
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = { nav.navigate("payments") }, modifier = Modifier.weight(1f)) { Text("ثبت پرداخت") }
             OutlinedButton(onClick = { nav.navigate("expenses") }, modifier = Modifier.weight(1f)) { Text("ثبت هزینه") }
