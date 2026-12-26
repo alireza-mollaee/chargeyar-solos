@@ -29,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,6 +133,7 @@ fun ExpensesScreen(vm: AppViewModel) {
                                         )
                                         Text(
                                             (wc.c?.name ?: "دسته حذف‌شده") + " | " + Fmt.toFa(e.jDate) +
+                                                    (if (e.receiptNo.isNotBlank()) " | قبض/رسید: " + Fmt.toFa(e.receiptNo) else "") +
                                                     (if (e.description.isNotBlank()) " | " + e.description else ""),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -184,7 +186,7 @@ fun ExpensesScreen(vm: AppViewModel) {
             presetCatId = null,
             cats = cats,
             onDismiss = { showAdd = false },
-            onSave = { e, uri -> vm.addExpense(e, uri); showAdd = false }
+            onSave = { e, uri, bank -> vm.addExpense(e, uri, bank); showAdd = false }
         )
     }
     if (editing != null) {
@@ -193,7 +195,7 @@ fun ExpensesScreen(vm: AppViewModel) {
             presetCatId = null,
             cats = cats,
             onDismiss = { editing = null },
-            onSave = { e, uri -> vm.updateExpense(e, uri); editing = null }
+            onSave = { e, uri, _ -> vm.updateExpense(e, uri); editing = null }
         )
     }
     if (deleting != null) {
@@ -212,7 +214,7 @@ fun ExpenseDialog(
     presetCatId: Long?,
     cats: List<ExpenseCategory>,
     onDismiss: () -> Unit,
-    onSave: (Expense, Uri?) -> Unit
+    onSave: (Expense, Uri?, Boolean) -> Unit
 ) {
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -225,6 +227,8 @@ fun ExpenseDialog(
     var date by remember { mutableStateOf(initial?.e?.epochDay ?: Jalali.todayEpoch()) }
     val mo = initial?.e?.methodOverride
     var methodIdx by remember { mutableStateOf(if (mo == null) 0 else splitMethods.indexOf(mo) + 1) }
+    var receiptNo by remember { mutableStateOf(initial?.e?.receiptNo ?: "") }
+    var bank by remember { mutableStateOf(false) }
     var desc by remember { mutableStateOf(initial?.e?.description ?: "") }
     var removeReceipt by remember { mutableStateOf(false) }
 
@@ -250,6 +254,11 @@ fun ExpenseDialog(
                 )
                 MoneyField("مبلغ", amount) { amount = it }
                 JDateField("تاریخ", date) { date = it }
+                OutlinedTextField(
+                    value = receiptNo, onValueChange = { receiptNo = it },
+                    label = { Text("شماره قبض / رسید (در صورت وجود)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 LabeledDropdown(
                     "روش تقسیم این هزینه (در دوره‌های شارژ)",
                     methodOptions,
@@ -260,6 +269,15 @@ fun ExpenseDialog(
                     value = desc, onValueChange = { desc = it },
                     label = { Text("توضیحات") }, modifier = Modifier.fillMaxWidth()
                 )
+                if (initial == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = bank, onCheckedChange = { bank = it })
+                        Text(
+                            "ثبت به‌عنوان برداشت از حساب بانکی ساختمان",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
                 OutlinedButton(onClick = { pick.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.AttachFile, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
@@ -290,9 +308,11 @@ fun ExpenseDialog(
                             description = desc.trim(),
                             methodOverride = if (methodIdx == 0) null else splitMethods[methodIdx - 1],
                             receiptPath = if (removeReceipt) null else initial?.e?.receiptPath,
+                            receiptNo = receiptNo.trim(),
                             createdAt = initial?.e?.createdAt ?: System.currentTimeMillis()
                         ),
-                        pickedUri
+                        pickedUri,
+                        bank
                     )
                 }
             ) { Text("ذخیره") }

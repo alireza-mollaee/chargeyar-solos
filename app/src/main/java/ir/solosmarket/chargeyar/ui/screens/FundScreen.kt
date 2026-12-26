@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +26,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +54,7 @@ import ir.solosmarket.chargeyar.ui.Success
 import ir.solosmarket.chargeyar.util.Fmt
 import ir.solosmarket.chargeyar.util.Jalali
 
-private data class LedgerRow(val title: String, val amount: Long, val epoch: Long, val income: Boolean)
+private data class LedgerRow(val title: String, val amount: Long, val epoch: Long, val income: Boolean, val receiptNo: String = "")
 
 @Composable
 fun FundScreen(vm: AppViewModel) {
@@ -61,9 +63,11 @@ fun FundScreen(vm: AppViewModel) {
     val incomes by vm.incomes.collectAsState()
     val exps by vm.expenses.collectAsState()
     val settings by vm.settings.collectAsState()
+    val cats by vm.cats.collectAsState()
     val rial = LocalRial.current
 
     var showIncome by remember { mutableStateOf(false) }
+    var showExpense by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<OtherIncome?>(null) }
 
     val expList = exps.map { it.e }
@@ -81,7 +85,14 @@ fun FundScreen(vm: AppViewModel) {
             )
         }
         incomes.forEach { i -> list.add(LedgerRow(i.title, i.amount, i.epochDay, true)) }
-        expList.forEach { e -> list.add(LedgerRow(e.title, -e.amount, e.epochDay, false)) }
+        expList.forEach { e ->
+            list.add(
+                LedgerRow(
+                    e.title, -e.amount, e.epochDay, false,
+                    if (e.receiptNo.isNotBlank()) "قبض/رسید: " + Fmt.toFa(e.receiptNo) else ""
+                )
+            )
+        }
         list.sortedByDescending { it.epoch }
     }
 
@@ -93,7 +104,7 @@ fun FundScreen(vm: AppViewModel) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "تراکنش‌های صندوق: پرداخت واحدها، هزینه‌ها و درآمدهای دیگر",
+                "تراکنش‌های صندوق: پرداخت واحدها و درآمدها (+) و هزینه‌ها و قبض‌ها (−) — قبض برق، آب و گاز را با دکمهٔ + پایین ثبت کنید",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -134,7 +145,8 @@ fun FundScreen(vm: AppViewModel) {
                                 Column(Modifier.weight(1f)) {
                                     Text(r.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                     Text(
-                                        Fmt.toFa(Jalali.formatJ(r.epoch)),
+                                        Fmt.toFa(Jalali.formatJ(r.epoch)) +
+                                                (if (r.receiptNo.isNotBlank()) " | " + r.receiptNo else ""),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -163,14 +175,31 @@ fun FundScreen(vm: AppViewModel) {
         }
 
         FloatingActionButton(
-            onClick = { showIncome = true },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            onClick = { showExpense = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
             containerColor = MaterialTheme.colorScheme.primary
         ) {
-            Icon(Icons.Filled.Add, contentDescription = "درآمد دیگر", tint = Color.White)
+            Icon(Icons.Filled.Add, contentDescription = "ثبت هزینه یا قبض", tint = Color.White)
+        }
+        OutlinedButton(
+            onClick = { showIncome = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 92.dp)
+        ) {
+            Icon(Icons.Filled.Savings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(6.dp))
+            Text("درآمد دیگر", style = MaterialTheme.typography.labelLarge)
         }
     }
 
+    if (showExpense) {
+        ExpenseDialog(
+            initial = null,
+            presetCatId = null,
+            cats = cats,
+            onDismiss = { showExpense = false },
+            onSave = { e, uri, bank -> vm.addExpense(e, uri, bank); showExpense = false }
+        )
+    }
     if (showIncome) {
         IncomeDialog(onDismiss = { showIncome = false }, onSave = { vm.saveIncome(it); showIncome = false })
     }
