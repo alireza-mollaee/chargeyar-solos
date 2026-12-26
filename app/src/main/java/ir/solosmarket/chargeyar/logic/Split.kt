@@ -5,11 +5,57 @@ import ir.solosmarket.chargeyar.data.CatCfg
 import ir.solosmarket.chargeyar.data.ChargePeriod
 import ir.solosmarket.chargeyar.data.Expense
 import ir.solosmarket.chargeyar.data.ExpenseCategory
+import ir.solosmarket.chargeyar.data.FixedCharge
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.PeriodCfg
 import ir.solosmarket.chargeyar.data.SplitMethod
 import ir.solosmarket.chargeyar.data.UnitEntity
+import ir.solosmarket.chargeyar.util.Fmt
+import ir.solosmarket.chargeyar.util.Jalali
 import kotlin.math.floor
+
+/** Fixed monthly charge (شارژ ثابت) helpers */
+object Fixed {
+
+    /** Current Jalali month as ym, e.g. 140407 */
+    fun todayYm(): Int {
+        val j = Jalali.fromEpoch(Jalali.todayEpoch())
+        return j[0] * 100 + j[1]
+    }
+
+    fun monthLabel(ym: Int): String {
+        val y = ym / 100
+        val m = ym % 100
+        if (m < 1 || m > 12) return Fmt.toFa(y.toString())
+        return Jalali.monthNames[m - 1] + " " + Fmt.toFa(y.toString())
+    }
+
+    /** Applicable monthly amount for the given ym: latest change with fromYm <= ym */
+    fun amountFor(history: List<FixedCharge>, ym: Int): Long =
+        history.filter { it.fromYm <= ym }.maxByOrNull { it.fromYm }?.amount ?: 0L
+
+    /** List of months from fromYm to toYm inclusive (handles year rollover) */
+    fun monthsBetween(fromYm: Int, toYm: Int): List<Int> {
+        val out = mutableListOf<Int>()
+        if (fromYm <= 0 || toYm < fromYm) return out
+        var y = fromYm / 100
+        var m = fromYm % 100
+        while (out.size < 1200) {
+            val ym = y * 100 + m
+            out.add(ym)
+            if (ym >= toYm) break
+            if (m == 12) { y += 1; m = 1 } else m += 1
+        }
+        return out
+    }
+
+    /** Total due per unit from start month through end month (inclusive) */
+    fun accruedPerUnit(history: List<FixedCharge>, fromYm: Int, toYm: Int): Long {
+        val months = monthsBetween(fromYm, toYm)
+        if (months.isEmpty()) return 0L
+        return months.sumOf { amountFor(history, it) }
+    }
+}
 
 /** Computed share of one unit inside one period */
 data class PeriodLine(
@@ -110,23 +156,33 @@ object Split {
         }
     }
 
-    /** debt > 0 → unit owes; debt < 0 → unit has credit */
+    /** debt > 0 → unit owes; debt < 0 → unit has credit.
+     *  In fixed-charge mode (fixedOn=true) due accrues monthly per unit from the
+     *  fixed-charge history instead of being computed from periods. */
     fun overallDebt(
         periods: List<ChargePeriod>,
         units: List<UnitEntity>,
         expenses: List<Expense>,
         cats: List<ExpenseCategory>,
-        payments: List<Payment>
+        payments: List<Payment>,
+        fixedOn: Boolean = false,
+        fixedHistory: List<FixedCharge> = emptyList()
     ): Map<Long, Long> {
+        val paid = HashMap<Long, Long>()
+        payments.forEach { paid[it.unitId] = (paid[it.unitId] ?: 0L) + it.amount }
+        val out = HashMap<Long, Long>()
+        if (fixedOn && fixedHistory.isNotEmpty()) {
+            val start = fixedHistory.minOf { it.fromYm }
+            val dueFixed = Fixed.accruedPerUnit(fixedHistory, start, Fixed.todayYm())
+            units.forEach { u -> out[u.id] = dueFixed - (paid[u.id] ?: 0L) }
+            return out
+        }
         val due = HashMap<Long, Long>()
         periods.forEach { p ->
             computePeriod(p, PeriodCfg.fromJson(p.configJson), units, expenses, cats).forEach { l ->
                 due[l.unitId] = (due[l.unitId] ?: 0L) + l.total
             }
         }
-        val paid = HashMap<Long, Long>()
-        payments.forEach { paid[it.unitId] = (paid[it.unitId] ?: 0L) + it.amount }
-        val out = HashMap<Long, Long>()
         units.forEach { u -> out[u.id] = (due[u.id] ?: 0L) - (paid[u.id] ?: 0L) }
         return out
     }

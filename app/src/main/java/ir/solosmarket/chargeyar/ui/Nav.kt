@@ -25,6 +25,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ir.solosmarket.chargeyar.ui.screens.AboutScreen
+import ir.solosmarket.chargeyar.ui.screens.BankScreen
+import ir.solosmarket.chargeyar.ui.screens.CalendarScreen
 import ir.solosmarket.chargeyar.ui.screens.CategoriesScreen
 import ir.solosmarket.chargeyar.ui.screens.ChargesScreen
 import ir.solosmarket.chargeyar.ui.screens.DashboardScreen
@@ -99,6 +101,8 @@ fun AppRoot() {
                 composable("settings") { SettingsScreen(vm) }
                 composable("about") { AboutScreen(vm) }
                 composable("more") { MoreScreen(nav) }
+                composable("bank") { BankScreen(vm) }
+                composable("calendar") { CalendarScreen(vm) }
             }
         }
     }
