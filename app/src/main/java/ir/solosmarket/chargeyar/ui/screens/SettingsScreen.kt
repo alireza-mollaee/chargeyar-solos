@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,15 +32,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ir.solosmarket.chargeyar.data.FixedCharge
 import ir.solosmarket.chargeyar.data.Settings
+import ir.solosmarket.chargeyar.logic.Fixed
 import ir.solosmarket.chargeyar.ui.AppViewModel
 import ir.solosmarket.chargeyar.ui.ConfirmDialog
 import ir.solosmarket.chargeyar.ui.Danger
 import ir.solosmarket.chargeyar.ui.LabeledDropdown
+import ir.solosmarket.chargeyar.ui.LockStore
 import ir.solosmarket.chargeyar.ui.LocalRial
 import ir.solosmarket.chargeyar.ui.MoneyField
+import ir.solosmarket.chargeyar.ui.PinSetupDialog
 import ir.solosmarket.chargeyar.ui.SectionCard
 import ir.solosmarket.chargeyar.util.Fmt
+import ir.solosmarket.chargeyar.util.Jalali
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
@@ -57,6 +63,20 @@ fun SettingsScreen(vm: AppViewModel) {
     var startBalance by remember(s.id) { mutableStateOf(if (s.startBalance > 0) s.startBalance.toString() else "") }
     var remindOn by remember(s.id) { mutableStateOf(s.remindOn) }
     var remindDay by remember(s.id) { mutableStateOf(s.remindDay) }
+
+    // ---- charge mode (fixed / variable) ----
+    val fixedHist by vm.fixedList.collectAsState()
+    var modeIdx by remember(s.id) { mutableStateOf(if (s.fixedChargeOn) 1 else 0) }
+    var fixedAmount by remember(s.id) { mutableStateOf("") }
+    var fixedY by remember(s.id) { mutableStateOf(Fixed.todayYm() / 100) }
+    var fixedM by remember(s.id) { mutableStateOf(Fixed.todayYm() % 100) }
+    var delFixed by remember { mutableStateOf<FixedCharge?>(null) }
+
+    // ---- app lock ----
+    var lockOn by remember { mutableStateOf(LockStore.enabled(ctx)) }
+    var bioOn by remember { mutableStateOf(LockStore.bioOn(ctx)) }
+    var pinDialog by remember { mutableStateOf(false) }
+    var changePin by remember { mutableStateOf(false) }
 
     var showClear by remember { mutableStateOf(false) }
 
@@ -149,6 +169,133 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         Spacer(Modifier.height(12.dp))
 
+        SectionCard("روش محاسبه شارژ") {
+            Text(
+                "اگر ساختمان شما شارژ ثابت ماهانه دارد گزینهٔ «ثابت» را انتخاب کنید؛ اگر طبق قوانین ساختمان شارژ بر اساس هزینه‌های واقعی هر دوره محاسبه می‌شود، «متغیر» (پیش‌فرض) بماند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            LabeledDropdown(
+                "روش شارژ",
+                listOf("متغیر — بر اساس هزینه‌های دوره", "ثابت — مبلغ ماهانه هر واحد"),
+                modeIdx,
+                modifier = Modifier.fillMaxWidth()
+            ) { modeIdx = it }
+            if (modeIdx == 1) {
+                Spacer(Modifier.height(8.dp))
+                MoneyField("مبلغ شارژ ثابت ماهانه هر واحد", fixedAmount) { fixedAmount = it }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LabeledDropdown(
+                        "سال اعمال",
+                        (1380..1420).map { Fmt.toFa(it.toString()) },
+                        (fixedY - 1380).coerceIn(0, 40),
+                        modifier = Modifier.weight(1f)
+                    ) { fixedY = 1380 + it }
+                    LabeledDropdown(
+                        "ماه اعمال",
+                        Jalali.monthNames,
+                        fixedM - 1,
+                        modifier = Modifier.weight(1f)
+                    ) { fixedM = it + 1 }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    enabled = Fmt.parse(fixedAmount) > 0,
+                    onClick = {
+                        vm.saveFixedCharge(
+                            FixedCharge(
+                                fromYm = fixedY * 100 + fixedM,
+                                amount = Fmt.parse(fixedAmount),
+                                note = "",
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        fixedAmount = ""
+                        Toast.makeText(ctx, "مبلغ شارژ از این ماه اعمال شد", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("اعمال مبلغ از این ماه") }
+                if (fixedHist.isNotEmpty()) {
+                    val fromYm = fixedHist.minOf { it.fromYm }
+                    val accrued = Fixed.accruedPerUnit(fixedHist, fromYm, Fixed.todayYm())
+                    Text(
+                        "مبلغ فعلی: " + Fmt.money(Fixed.amountFor(fixedHist, Fixed.todayYm()), rial) +
+                                " ماهانه | بدهی هر واحد از " + Fixed.monthLabel(fromYm) + " تا امروز: " +
+                                Fmt.money(accrued, rial),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    fixedHist.forEach { f ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "از " + Fixed.monthLabel(f.fromYm) + ": " + Fmt.money(f.amount, rial) + " ماهانه",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { delFixed = f }) { Text("حذف", color = Danger) }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        SectionCard("قفل برنامه") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("قفل با گذرواژه", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "برای ورود به برنامه گذرواژه لازم می‌شود",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = lockOn,
+                    onCheckedChange = { want ->
+                        if (want) {
+                            changePin = false
+                            pinDialog = true
+                        } else {
+                            LockStore.setEnabled(ctx, false)
+                            LockStore.setBio(ctx, false)
+                            lockOn = false
+                            bioOn = false
+                        }
+                    }
+                )
+            }
+            if (lockOn) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("ورود با اثر انگشت / چهره", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (LockStore.bioAvailable(ctx)) "سریع‌ترین روش ورود"
+                            else "روی این گوشی در دسترس نیست",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = bioOn,
+                        enabled = LockStore.bioAvailable(ctx),
+                        onCheckedChange = { LockStore.setBio(ctx, it); bioOn = it }
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = { changePin = true; pinDialog = true }) {
+                    Text("تغییر گذرواژه")
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
         SectionCard("یادآوری پرداخت") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -186,7 +333,8 @@ fun SettingsScreen(vm: AppViewModel) {
                         rialMode = rialMode,
                         startBalance = Fmt.parse(startBalance),
                         remindOn = remindOn,
-                        remindDay = remindDay
+                        remindDay = remindDay,
+                        fixedChargeOn = modeIdx == 1
                     )
                 )
                 Toast.makeText(ctx, "تنظیمات ذخیره شد", Toast.LENGTH_SHORT).show()
@@ -225,6 +373,29 @@ fun SettingsScreen(vm: AppViewModel) {
             confirmLabel = "بله، پاک کن",
             onConfirm = { vm.clearAllData() },
             onDismiss = { showClear = false }
+        )
+    }
+
+    if (pinDialog) {
+        PinSetupDialog(
+            title = if (changePin) "تغییر گذرواژه" else "تعیین گذرواژه ورود",
+            onDismiss = { pinDialog = false; changePin = false },
+            onSave = { pin ->
+                LockStore.savePin(ctx, pin)
+                lockOn = true
+                pinDialog = false
+                changePin = false
+                Toast.makeText(ctx, "گذرواژه ذخیره شد؛ از این پس هنگام ورود از شما پرسیده می‌شود", Toast.LENGTH_LONG).show()
+            }
+        )
+    }
+
+    if (delFixed != null) {
+        ConfirmDialog(
+            title = "حذف تغییر شارژ",
+            text = "تغییر مبلغ شارژ از " + Fixed.monthLabel(delFixed!!.fromYm) + " حذف شود؟",
+            onConfirm = { vm.deleteFixedCharge(delFixed!!.id) },
+            onDismiss = { delFixed = null }
         )
     }
 }

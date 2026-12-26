@@ -113,7 +113,7 @@ fun InsuranceScreen(vm: AppViewModel) {
             presetCatId = insCat?.id,
             cats = cats,
             onDismiss = { showAdd = false },
-            onSave = { e, uri -> vm.addExpense(e, uri); showAdd = false }
+            onSave = { e, uri, bank -> vm.addExpense(e, uri, bank); showAdd = false }
         )
     }
 }

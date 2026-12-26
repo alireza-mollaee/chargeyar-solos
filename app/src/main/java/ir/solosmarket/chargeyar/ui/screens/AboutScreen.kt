@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
@@ -46,6 +48,8 @@ import ir.solosmarket.chargeyar.util.Fmt
 @Composable
 fun MoreScreen(nav: NavController) {
     val items = listOf(
+        Triple("calendar", "تقویم وقایع", Icons.Filled.CalendarMonth) to "پرداخت‌ها، قبض‌ها، تعمیرات و یادداشت هر روز",
+        Triple("bank", "حساب بانکی", Icons.Filled.AccountBalance) to "مشخصات حساب و گردش واریز و برداشت",
         Triple("payments", "پرداخت‌ها", Icons.Filled.Savings) to "ثبت و ویرایش پرداخت هر واحد",
         Triple("fund", "صندوق", Icons.Filled.Savings) to "موجودی و تراکنش‌های صندوق",
         Triple("categories", "دسته‌بندی هزینه‌ها", Icons.Filled.Category) to "دسته‌های پیش‌فرض و دسته دلخواه",
@@ -115,7 +119,7 @@ fun AboutScreen(vm: AppViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                "نسخه " + Fmt.toFa("1.0.0"),
+                "نسخه " + Fmt.toFa("1.1.0"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -132,6 +136,12 @@ fun AboutScreen(vm: AppViewModel) {
                 )
                 Spacer(Modifier.height(6.dp))
                 listOf(
+                    "قفل برنامه با گذرواژه یا اثر انگشت و چهره",
+                    "حالت شارژ ثابت ماهانه یا متغیر بر اساس هزینه‌ها",
+                    "حساب بانکی ساختمان با گردش کامل واریز/برداشت",
+                    "تقویم وقایع: پرداخت، قبض، تعمیر و اقساط هر روز",
+                    "دکمهٔ پرداخت سریع برای هر واحد در صفحهٔ واحدها",
+                    "شمارهٔ رسید پرداخت و شمارهٔ قبض در همهٔ اسناد",
                     "محاسبه شارژ به روش نفراتی، واحدی، متراژی و ترکیبی",
                     "دسته‌بندی کامل هزینه‌ها با امکان افزودن دسته دلخواه",
                     "پیوست و چاپ رسید هزینه‌ها",
