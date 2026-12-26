@@ -4,12 +4,13 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import ir.solosmarket.chargeyar.ui.AppRoot
+import ir.solosmarket.chargeyar.ui.LockGate
 import ir.solosmarket.chargeyar.ui.SolosTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,7 +21,9 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             SolosTheme {
-                AppRoot()
+                LockGate {
+                    AppRoot()
+                }
             }
         }
     }

@@ -12,16 +12,24 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import ir.solosmarket.chargeyar.backup.Backup
 import ir.solosmarket.chargeyar.data.AppDatabase
+import ir.solosmarket.chargeyar.data.BankAccount
+import ir.solosmarket.chargeyar.data.BankTx
+import ir.solosmarket.chargeyar.data.BankTxKind
+import ir.solosmarket.chargeyar.data.BankTxSource
 import ir.solosmarket.chargeyar.data.BuiltinCats
+import ir.solosmarket.chargeyar.data.CalendarEvent
 import ir.solosmarket.chargeyar.data.ChargePeriod
+import ir.solosmarket.chargeyar.data.EventType
 import ir.solosmarket.chargeyar.data.Expense
 import ir.solosmarket.chargeyar.data.ExpenseCategory
+import ir.solosmarket.chargeyar.data.FixedCharge
 import ir.solosmarket.chargeyar.data.InsurancePolicy
 import ir.solosmarket.chargeyar.data.OtherIncome
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.Settings
 import ir.solosmarket.chargeyar.data.UnitEntity
 import ir.solosmarket.chargeyar.remind.ReminderWorker
+import ir.solosmarket.chargeyar.util.Jalali
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -42,12 +50,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val periods = db.periodDao().all().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val insurance = db.insDao().get().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val settings = db.settingsDao().get().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val bankAccount = db.bankDao().get().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val bankTxs = db.bankDao().allTxs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val events = db.eventDao().all().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val fixedList = db.fixedDao().all().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         viewModelScope.launch {
             if (db.catDao().count() == 0) db.catDao().insertAll(BuiltinCats.create())
             if (db.settingsDao().getOnce() == null) db.settingsDao().upsert(Settings(id = 1))
             if (db.insDao().getOnce() == null) db.insDao().upsert(InsurancePolicy(id = 1))
+            if (db.bankDao().getOnce() == null) db.bankDao().upsert(BankAccount(id = 1))
             scheduleReminder()
         }
     }
@@ -66,11 +79,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteCategory(id: Long) = viewModelScope.launch { db.catDao().delete(id) }
 
     // ---------- expenses ----------
-    fun addExpense(e: Expense, receiptUri: Uri?) = viewModelScope.launch {
+    /** Add expense; optionally register an outflow in the bank account and log a calendar event */
+    fun addExpense(e: Expense, receiptUri: Uri?, toBank: Boolean = false) = viewModelScope.launch {
         val id = db.expenseDao().upsert(e)
-        if (receiptUri != null) {
+        var saved = if (receiptUri != null) {
             val rel = saveReceipt(receiptUri)
-            if (rel != null) db.expenseDao().upsert(e.copy(id = id, receiptPath = rel))
+            if (rel != null) {
+                val x = e.copy(id = id, receiptPath = rel)
+                db.expenseDao().upsert(x)
+                x
+            } else e.copy(id = id)
+        } else e.copy(id = id)
+        logExpenseEvent(saved)
+        if (toBank) {
+            db.bankDao().insertTx(
+                BankTx(
+                    epochDay = saved.epochDay, jDate = saved.jDate,
+                    kind = BankTxKind.WITHDRAW, source = BankTxSource.EXPENSE, refId = id,
+                    title = saved.title, amount = saved.amount, note = saved.description,
+                    createdAt = System.currentTimeMillis()
+                )
+            )
         }
     }
 
@@ -81,30 +110,100 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (rel != null) x = e.copy(receiptPath = rel)
         }
         db.expenseDao().upsert(x)
+        db.eventDao().deleteRef(EventType.BILL, x.id)
+        db.eventDao().deleteRef(EventType.EXPENSE, x.id)
+        logExpenseEvent(x)
     }
 
     fun deleteExpense(e: Expense) = viewModelScope.launch {
         db.expenseDao().delete(e.id)
+        db.eventDao().deleteRef(EventType.BILL, e.id)
+        db.eventDao().deleteRef(EventType.EXPENSE, e.id)
+        db.bankDao().deleteTxRef(BankTxSource.EXPENSE, e.id)
         val rel = e.receiptPath
         if (rel != null) {
             try { File(getApplication<Application>().filesDir, rel).delete() } catch (ex: Exception) { }
         }
     }
 
-    // ---------- payments ----------
-    fun savePayment(p: Payment) = viewModelScope.launch { db.payDao().upsert(p) }
+    /** آب/برق/گاز/تلفن دسته‌ها به‌عنوان «قبض» در تقویم ثبت می‌شوند، بقیه «هزینه» */
+    private suspend fun logExpenseEvent(e: Expense) {
+        val cat = db.catDao().listOnce().firstOrNull { it.id == e.categoryId }
+        val isBill = cat?.name?.let { n ->
+            listOf("آب", "برق", "گاز", "تلفن", "قبض").any { n.contains(it) }
+        } ?: false
+        db.eventDao().upsert(
+            CalendarEvent(
+                epochDay = e.epochDay, jDate = e.jDate,
+                type = if (isBill) EventType.BILL else EventType.EXPENSE,
+                refId = e.id, title = e.title, amount = e.amount,
+                note = e.description, createdAt = e.createdAt.ifZeroNow()
+            )
+        )
+    }
 
-    fun deletePayment(id: Long) = viewModelScope.launch { db.payDao().delete(id) }
+    // ---------- payments ----------
+    /** Save payment; optionally register an inflow in the bank account; always logs a calendar event */
+    fun savePayment(p: Payment, toBank: Boolean = false) = viewModelScope.launch {
+        val id = db.payDao().upsert(p)
+        val unit = db.unitDao().listOnce().firstOrNull { it.id == p.unitId }
+        val title = "پرداخت واحد " + (unit?.number ?: "؟")
+        db.eventDao().deleteRef(EventType.PAYMENT, id)
+        db.eventDao().upsert(
+            CalendarEvent(
+                epochDay = p.epochDay, jDate = p.jDate,
+                type = EventType.PAYMENT, refId = id, unitId = p.unitId,
+                title = title, amount = p.amount, note = p.note,
+                createdAt = p.createdAt.ifZeroNow()
+            )
+        )
+        if (toBank) {
+            db.bankDao().deleteTxRef(BankTxSource.PAYMENT, id)
+            db.bankDao().insertTx(
+                BankTx(
+                    epochDay = p.epochDay, jDate = p.jDate,
+                    kind = BankTxKind.DEPOSIT, source = BankTxSource.PAYMENT, refId = id,
+                    title = title, amount = p.amount, note = p.note,
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+        } else {
+            db.bankDao().deleteTxRef(BankTxSource.PAYMENT, id)
+        }
+    }
+
+    fun deletePayment(id: Long) = viewModelScope.launch {
+        db.payDao().delete(id)
+        db.eventDao().deleteRef(EventType.PAYMENT, id)
+        db.bankDao().deleteTxRef(BankTxSource.PAYMENT, id)
+    }
 
     // ---------- other income ----------
     fun saveIncome(i: OtherIncome) = viewModelScope.launch { db.incomeDao().upsert(i) }
 
     fun deleteIncome(id: Long) = viewModelScope.launch { db.incomeDao().delete(id) }
 
+    // ---------- bank ----------
+    fun saveBankAccount(a: BankAccount) = viewModelScope.launch { db.bankDao().upsert(a) }
+
+    fun saveBankTx(t: BankTx) = viewModelScope.launch { db.bankDao().insertTx(t) }
+
+    fun deleteBankTx(id: Long) = viewModelScope.launch { db.bankDao().deleteTx(id) }
+
+    // ---------- calendar events (manual) ----------
+    fun saveEvent(e: CalendarEvent) = viewModelScope.launch { db.eventDao().upsert(e) }
+
+    fun deleteEvent(id: Long) = viewModelScope.launch { db.eventDao().delete(id) }
+
     // ---------- charge periods ----------
     fun savePeriod(p: ChargePeriod) = viewModelScope.launch { db.periodDao().upsert(p) }
 
     fun deletePeriod(id: Long) = viewModelScope.launch { db.periodDao().delete(id) }
+
+    // ---------- fixed charge ----------
+    fun saveFixedCharge(f: FixedCharge) = viewModelScope.launch { db.fixedDao().upsert(f) }
+
+    fun deleteFixedCharge(id: Long) = viewModelScope.launch { db.fixedDao().delete(id) }
 
     // ---------- settings / insurance ----------
     fun saveSettings(s: Settings) = viewModelScope.launch {
@@ -122,6 +221,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         db.unitDao().deleteAll()
         db.catDao().deleteAll()
         db.catDao().insertAll(BuiltinCats.create())
+        db.eventDao().deleteAll()
+        db.bankDao().deleteAllTxs()
+        db.fixedDao().deleteAll()
+        db.bankDao().upsert(BankAccount(id = 1))
         db.settingsDao().upsert(Settings(id = 1))
         db.insDao().upsert(InsurancePolicy(id = 1))
     }
@@ -181,4 +284,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             wm.enqueueUniquePeriodicWork("charge_reminder", ExistingPeriodicWorkPolicy.UPDATE, req)
         }
     }
+
+    private fun Long.ifZeroNow(): Long = if (this <= 0L) System.currentTimeMillis() else this
 }

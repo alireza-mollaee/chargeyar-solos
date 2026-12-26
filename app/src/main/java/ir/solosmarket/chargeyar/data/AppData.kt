@@ -1,6 +1,7 @@
 package ir.solosmarket.chargeyar.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
@@ -14,11 +15,16 @@ import androidx.room.Relation
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 enum class SplitMethod { PERSON, UNIT, AREA, MIXED }
 enum class PayMethod { CASH, CARD, CHEQUE, OTHER }
 enum class BaseType { NONE, PER_UNIT, PER_AREA, PER_PERSON }
+enum class BankTxKind { DEPOSIT, WITHDRAW }
+enum class BankTxSource { MANUAL, PAYMENT, EXPENSE, INCOME }
+enum class EventType { PAYMENT, BILL, EXPENSE, REPAIR, INSTALLMENT, NOTE, OTHER }
 
 @Entity(tableName = "units")
 data class UnitEntity(
@@ -54,6 +60,7 @@ data class Expense(
     val description: String = "",
     val methodOverride: SplitMethod? = null,
     val receiptPath: String? = null,
+    @ColumnInfo(defaultValue = "") val receiptNo: String = "",
     val createdAt: Long = 0
 )
 
@@ -65,6 +72,7 @@ data class Payment(
     val epochDay: Long,
     val jDate: String,
     val method: PayMethod = PayMethod.CASH,
+    @ColumnInfo(defaultValue = "") val receiptNo: String = "",
     val note: String = "",
     val createdAt: Long = 0
 )
@@ -113,7 +121,58 @@ data class Settings(
     val rialMode: Boolean = false,
     val startBalance: Long = 0,
     val remindOn: Boolean = true,
-    val remindDay: Int = 1
+    val remindDay: Int = 1,
+    @ColumnInfo(defaultValue = "0") val fixedChargeOn: Boolean = false
+)
+
+@Entity(tableName = "bank_account")
+data class BankAccount(
+    @PrimaryKey val id: Long = 1,
+    val bankName: String = "",
+    val branch: String = "",
+    val accountNo: String = "",
+    val cardNo: String = "",
+    val sheba: String = "",
+    val holder: String = "",
+    val startBalance: Long = 0,
+    val note: String = ""
+)
+
+@Entity(tableName = "bank_txs")
+data class BankTx(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val epochDay: Long,
+    val jDate: String,
+    val kind: BankTxKind = BankTxKind.DEPOSIT,
+    val source: BankTxSource = BankTxSource.MANUAL,
+    val refId: Long = 0,
+    val title: String,
+    val amount: Long,
+    val note: String = "",
+    val createdAt: Long = 0
+)
+
+@Entity(tableName = "calendar_events")
+data class CalendarEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val epochDay: Long,
+    val jDate: String,
+    val type: EventType = EventType.NOTE,
+    val refId: Long = 0,
+    val unitId: Long? = null,
+    val title: String,
+    val amount: Long = 0,
+    val note: String = "",
+    val createdAt: Long = 0
+)
+
+@Entity(tableName = "fixed_charge_history")
+data class FixedCharge(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fromYm: Int,
+    val amount: Long,
+    val note: String = "",
+    val createdAt: Long = 0
 )
 
 data class ExpenseWithCategory(
@@ -285,12 +344,85 @@ interface SettingsDao {
     suspend fun upsert(s: Settings)
 }
 
+@Dao
+interface BankDao {
+    @Query("SELECT * FROM bank_account WHERE id = 1")
+    fun get(): Flow<BankAccount?>
+
+    @Query("SELECT * FROM bank_account WHERE id = 1")
+    suspend fun getOnce(): BankAccount?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(a: BankAccount)
+
+    @Query("SELECT * FROM bank_txs ORDER BY epochDay DESC, id DESC")
+    fun allTxs(): Flow<List<BankTx>>
+
+    @Query("SELECT * FROM bank_txs ORDER BY epochDay DESC, id DESC")
+    suspend fun txsOnce(): List<BankTx>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTx(t: BankTx): Long
+
+    @Query("DELETE FROM bank_txs WHERE id = :id")
+    suspend fun deleteTx(id: Long)
+
+    @Query("DELETE FROM bank_txs WHERE source = :source AND refId = :refId")
+    suspend fun deleteTxRef(source: BankTxSource, refId: Long)
+
+    @Query("DELETE FROM bank_txs")
+    suspend fun deleteAllTxs()
+}
+
+@Dao
+interface EventDao {
+    @Query("SELECT * FROM calendar_events ORDER BY epochDay DESC, id DESC")
+    fun all(): Flow<List<CalendarEvent>>
+
+    @Query("SELECT * FROM calendar_events ORDER BY epochDay ASC, id ASC")
+    suspend fun listOnce(): List<CalendarEvent>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(e: CalendarEvent): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<CalendarEvent>)
+
+    @Query("DELETE FROM calendar_events WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM calendar_events WHERE type = :type AND refId = :refId")
+    suspend fun deleteRef(type: EventType, refId: Long)
+
+    @Query("DELETE FROM calendar_events")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface FixedDao {
+    @Query("SELECT * FROM fixed_charge_history ORDER BY fromYm ASC")
+    fun all(): Flow<List<FixedCharge>>
+
+    @Query("SELECT * FROM fixed_charge_history ORDER BY fromYm ASC")
+    suspend fun listOnce(): List<FixedCharge>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(f: FixedCharge): Long
+
+    @Query("DELETE FROM fixed_charge_history WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM fixed_charge_history")
+    suspend fun deleteAll()
+}
+
 @Database(
     entities = [
         UnitEntity::class, ExpenseCategory::class, Expense::class, Payment::class,
-        OtherIncome::class, ChargePeriod::class, InsurancePolicy::class, Settings::class
+        OtherIncome::class, ChargePeriod::class, InsurancePolicy::class, Settings::class,
+        BankAccount::class, BankTx::class, CalendarEvent::class, FixedCharge::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -302,13 +434,30 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun periodDao(): PeriodDao
     abstract fun insDao(): InsDao
     abstract fun settingsDao(): SettingsDao
+    abstract fun bankDao(): BankDao
+    abstract fun eventDao(): EventDao
+    abstract fun fixedDao(): FixedDao
 
     companion object {
         @Volatile
         private var inst: AppDatabase? = null
 
+        /** v1 -> v2: keeps all existing user data, adds receipt numbers, bank, events, fixed charge */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE payments ADD COLUMN receiptNo TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN receiptNo TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE settings ADD COLUMN fixedChargeOn INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `bank_account` (`id` INTEGER NOT NULL, `bankName` TEXT NOT NULL, `branch` TEXT NOT NULL, `accountNo` TEXT NOT NULL, `cardNo` TEXT NOT NULL, `sheba` TEXT NOT NULL, `holder` TEXT NOT NULL, `startBalance` INTEGER NOT NULL, `note` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `bank_txs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `epochDay` INTEGER NOT NULL, `jDate` TEXT NOT NULL, `kind` TEXT NOT NULL, `source` TEXT NOT NULL, `refId` INTEGER NOT NULL, `title` TEXT NOT NULL, `amount` INTEGER NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `calendar_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `epochDay` INTEGER NOT NULL, `jDate` TEXT NOT NULL, `type` TEXT NOT NULL, `refId` INTEGER NOT NULL, `unitId` INTEGER, `title` TEXT NOT NULL, `amount` INTEGER NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `fixed_charge_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fromYm` INTEGER NOT NULL, `amount` INTEGER NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+            }
+        }
+
         fun get(ctx: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "chargeyar.db")
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration()
                 .build().also { inst = it }
         }
