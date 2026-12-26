@@ -3,10 +3,17 @@ package ir.solosmarket.chargeyar.backup
 import android.content.Context
 import android.net.Uri
 import ir.solosmarket.chargeyar.data.AppDatabase
+import ir.solosmarket.chargeyar.data.BankAccount
+import ir.solosmarket.chargeyar.data.BankTx
+import ir.solosmarket.chargeyar.data.BankTxKind
+import ir.solosmarket.chargeyar.data.BankTxSource
 import ir.solosmarket.chargeyar.data.BaseType
+import ir.solosmarket.chargeyar.data.CalendarEvent
 import ir.solosmarket.chargeyar.data.ChargePeriod
+import ir.solosmarket.chargeyar.data.EventType
 import ir.solosmarket.chargeyar.data.Expense
 import ir.solosmarket.chargeyar.data.ExpenseCategory
+import ir.solosmarket.chargeyar.data.FixedCharge
 import ir.solosmarket.chargeyar.data.InsurancePolicy
 import ir.solosmarket.chargeyar.data.OtherIncome
 import ir.solosmarket.chargeyar.data.Payment
@@ -25,7 +32,7 @@ object Backup {
         try {
             val root = JSONObject()
             root.put("app", "chargeyar-solos")
-            root.put("v", 1)
+            root.put("v", 2)
 
             val st = db.settingsDao().getOnce()
             root.put("settings", JSONArray().put(settingsJson(st ?: Settings(id = 1))))
@@ -38,6 +45,10 @@ object Backup {
             root.put("payments", JSONArray().apply { db.payDao().listOnce().forEach { put(payJson(it)) } })
             root.put("incomes", JSONArray().apply { db.incomeDao().listOnce().forEach { put(incJson(it)) } })
             root.put("periods", JSONArray().apply { db.periodDao().listOnce().forEach { put(perJson(it)) } })
+            root.put("bankAccount", JSONArray().put(bankJson(db.bankDao().getOnce() ?: BankAccount(id = 1))))
+            root.put("bankTxs", JSONArray().apply { db.bankDao().txsOnce().forEach { put(bankTxJson(it)) } })
+            root.put("events", JSONArray().apply { db.eventDao().listOnce().forEach { put(eventJson(it)) } })
+            root.put("fixedCharges", JSONArray().apply { db.fixedDao().listOnce().forEach { put(fixedJson(it)) } })
 
             val os = ctx.contentResolver.openOutputStream(uri)
             if (os == null) {
@@ -76,6 +87,9 @@ object Backup {
             db.periodDao().deleteAll()
             db.unitDao().deleteAll()
             db.catDao().deleteAll()
+            db.eventDao().deleteAll()
+            db.bankDao().deleteAllTxs()
+            db.fixedDao().deleteAll()
 
             val sArr = root.optJSONArray("settings")
             if (sArr != null && sArr.length() > 0) db.settingsDao().upsert(settingsFrom(sArr.getJSONObject(0)))
@@ -118,6 +132,25 @@ object Backup {
             }
             if (pers.isNotEmpty()) db.periodDao().insertAll(pers)
 
+            root.optJSONArray("bankAccount")?.let { arr ->
+                if (arr.length() > 0) db.bankDao().upsert(bankFrom(arr.getJSONObject(0)))
+            }
+            val btxs = mutableListOf<BankTx>()
+            root.optJSONArray("bankTxs")?.let { arr ->
+                for (i in 0 until arr.length()) btxs.add(bankTxFrom(arr.getJSONObject(i)))
+            }
+            btxs.forEach { db.bankDao().insertTx(it) }
+
+            val evts = mutableListOf<CalendarEvent>()
+            root.optJSONArray("events")?.let { arr ->
+                for (i in 0 until arr.length()) evts.add(eventFrom(arr.getJSONObject(i)))
+            }
+            if (evts.isNotEmpty()) db.eventDao().insertAll(evts)
+
+            root.optJSONArray("fixedCharges")?.let { arr ->
+                for (i in 0 until arr.length()) db.fixedDao().upsert(fixedFrom(arr.getJSONObject(i)))
+            }
+
             true
         } catch (e: Exception) {
             false
@@ -156,6 +189,7 @@ object Backup {
         .put("desc", e.description)
         .put("mo", e.methodOverride?.name ?: "")
         .put("receipt", e.receiptPath ?: "")
+        .put("receiptNo", e.receiptNo ?: "")
         .put("createdAt", e.createdAt)
 
     private fun expFrom(o: JSONObject) = Expense(
@@ -166,12 +200,14 @@ object Backup {
         methodOverride = if (o.optString("mo").isBlank()) null
         else safeEnum(o.optString("mo"), SplitMethod.UNIT),
         receiptPath = if (o.optString("receipt").isBlank()) null else o.optString("receipt"),
+        receiptNo = o.optString("receiptNo", ""),
         createdAt = o.optLong("createdAt", 0)
     )
 
     private fun payJson(p: Payment) = JSONObject()
         .put("id", p.id).put("unitId", p.unitId).put("amount", p.amount)
         .put("epoch", p.epochDay).put("jDate", p.jDate).put("method", p.method.name)
+        .put("receiptNo", p.receiptNo ?: "")
         .put("note", p.note).put("createdAt", p.createdAt)
 
     private fun payFrom(o: JSONObject) = Payment(
@@ -179,6 +215,7 @@ object Backup {
         amount = o.optLong("amount", 0), epochDay = o.optLong("epoch", 0),
         jDate = o.optString("jDate", ""),
         method = safeEnum(o.optString("method", "CASH"), PayMethod.CASH),
+        receiptNo = o.optString("receiptNo", ""),
         note = o.optString("note", ""), createdAt = o.optLong("createdAt", 0)
     )
 
@@ -237,6 +274,62 @@ object Backup {
         toJ = o.optString("toJ", ""),
         premium = o.optLong("premium", 0),
         note = o.optString("note", "")
+    )
+
+    private fun bankJson(a: BankAccount) = JSONObject()
+        .put("bankName", a.bankName).put("branch", a.branch)
+        .put("accountNo", a.accountNo).put("cardNo", a.cardNo)
+        .put("sheba", a.sheba).put("holder", a.holder)
+        .put("startBalance", a.startBalance).put("note", a.note)
+
+    private fun bankFrom(o: JSONObject) = BankAccount(
+        id = 1,
+        bankName = o.optString("bankName", ""), branch = o.optString("branch", ""),
+        accountNo = o.optString("accountNo", ""), cardNo = o.optString("cardNo", ""),
+        sheba = o.optString("sheba", ""), holder = o.optString("holder", ""),
+        startBalance = o.optLong("startBalance", 0), note = o.optString("note", "")
+    )
+
+    private fun bankTxJson(t: BankTx) = JSONObject()
+        .put("id", t.id).put("epoch", t.epochDay).put("jDate", t.jDate)
+        .put("kind", t.kind.name).put("source", t.source.name)
+        .put("refId", t.refId).put("title", t.title).put("amount", t.amount)
+        .put("note", t.note).put("createdAt", t.createdAt)
+
+    private fun bankTxFrom(o: JSONObject) = BankTx(
+        id = o.optLong("id", 0), epochDay = o.optLong("epoch", 0),
+        jDate = o.optString("jDate", ""),
+        kind = safeEnum(o.optString("kind", "DEPOSIT"), BankTxKind.DEPOSIT),
+        source = safeEnum(o.optString("source", "MANUAL"), BankTxSource.MANUAL),
+        refId = o.optLong("refId", 0), title = o.optString("title", ""),
+        amount = o.optLong("amount", 0), note = o.optString("note", ""),
+        createdAt = o.optLong("createdAt", 0)
+    )
+
+    private fun eventJson(e: CalendarEvent) = JSONObject()
+        .put("id", e.id).put("epoch", e.epochDay).put("jDate", e.jDate)
+        .put("type", e.type.name).put("refId", e.refId)
+        .put("unitId", e.unitId ?: 0).put("title", e.title)
+        .put("amount", e.amount).put("note", e.note).put("createdAt", e.createdAt)
+
+    private fun eventFrom(o: JSONObject) = CalendarEvent(
+        id = o.optLong("id", 0), epochDay = o.optLong("epoch", 0),
+        jDate = o.optString("jDate", ""),
+        type = safeEnum(o.optString("type", "NOTE"), EventType.NOTE),
+        refId = o.optLong("refId", 0),
+        unitId = if (o.optLong("unitId", 0) == 0L) null else o.optLong("unitId", 0),
+        title = o.optString("title", ""), amount = o.optLong("amount", 0),
+        note = o.optString("note", ""), createdAt = o.optLong("createdAt", 0)
+    )
+
+    private fun fixedJson(f: FixedCharge) = JSONObject()
+        .put("id", f.id).put("fromYm", f.fromYm).put("amount", f.amount)
+        .put("note", f.note).put("createdAt", f.createdAt)
+
+    private fun fixedFrom(o: JSONObject) = FixedCharge(
+        id = o.optLong("id", 0), fromYm = o.optInt("fromYm", 0),
+        amount = o.optLong("amount", 0), note = o.optString("note", ""),
+        createdAt = o.optLong("createdAt", 0)
     )
 
     private inline fun <reified T : Enum<T>> safeEnum(name: String, def: T): T =
