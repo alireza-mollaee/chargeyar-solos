@@ -271,10 +271,11 @@ object Printer {
         sb.append("</table>")
 
         sb.append("<h2>تاریخچه پرداخت‌ها</h2>")
-        sb.append("<table><tr><th>تاریخ</th><th>روش</th><th>مبلغ</th><th>توضیح</th></tr>")
+        sb.append("<table><tr><th>تاریخ</th><th>روش</th><th>شماره رسید</th><th>مبلغ</th><th>توضیح</th></tr>")
         unitPays.forEach { pm ->
             sb.append("<tr><td>").append(Fmt.toFa(pm.jDate)).append("</td><td>")
-                .append(payMethodLabel(pm.method)).append("</td><td class=\"g\">")
+                .append(payMethodLabel(pm.method)).append("</td><td>")
+                .append(if (pm.receiptNo.isBlank()) "—" else Fmt.toFa(pm.receiptNo)).append("</td><td class=\"g\">")
                 .append(Fmt.money(pm.amount, rial)).append("</td><td>")
                 .append(esc(pm.note.ifBlank { "—" })).append("</td></tr>")
         }
@@ -332,7 +333,9 @@ object Printer {
         fund: Long,
         monthLabel: String,
         monthIncome: Long,
-        monthExpense: Long
+        monthExpense: Long,
+        fixedOn: Boolean = false,
+        fixedHistory: List<ir.solosmarket.chargeyar.data.FixedCharge> = emptyList()
     ): String {
         val rial = s?.rialMode ?: false
         val sb = StringBuilder()
@@ -363,7 +366,10 @@ object Printer {
 
         sb.append("<h2>بدهی/بستانکاری واحدها</h2>")
         sb.append("<table><tr><th>واحد</th><th>مالک/ساکن</th><th>وضعیت</th></tr>")
-        val debt = Split.overallDebt(periods, units, expList, cats, pays)
+        val debt = Split.overallDebt(
+            periods, units, expList, cats, pays,
+            fixedOn, fixedHistory
+        )
         units.forEach { u ->
             val d = debt[u.id] ?: 0L
             val status = if (d > 0) "<span class=\"r\">بدهکار: " + Fmt.money(d, rial) + "</span>"
