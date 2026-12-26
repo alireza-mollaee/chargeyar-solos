@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -19,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -114,6 +117,7 @@ fun PaymentsScreen(vm: AppViewModel) {
                                         )
                                         Text(
                                             Fmt.toFa(p.jDate) + " | " + payMethodLabel(p.method) +
+                                                    (if (p.receiptNo.isNotBlank()) " | رسید: " + Fmt.toFa(p.receiptNo) else "") +
                                                     (if (p.note.isNotBlank()) " | " + p.note else ""),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -154,7 +158,7 @@ fun PaymentsScreen(vm: AppViewModel) {
             presetUnitId = if (filterIdx > 0) units[filterIdx - 1].id else null,
             units = units,
             onDismiss = { showAdd = false },
-            onSave = { vm.savePayment(it); showAdd = false }
+            onSave = { p, bank -> vm.savePayment(p, bank); showAdd = false }
         )
     }
     if (editing != null) {
@@ -163,7 +167,7 @@ fun PaymentsScreen(vm: AppViewModel) {
             presetUnitId = null,
             units = units,
             onDismiss = { editing = null },
-            onSave = { vm.savePayment(it); editing = null }
+            onSave = { p, _ -> vm.savePayment(p); editing = null }
         )
     }
     if (deleting != null) {
@@ -182,7 +186,7 @@ private fun PaymentDialog(
     presetUnitId: Long?,
     units: List<ir.solosmarket.chargeyar.data.UnitEntity>,
     onDismiss: () -> Unit,
-    onSave: (Payment) -> Unit
+    onSave: (Payment, Boolean) -> Unit
 ) {
     val initUnitId = initial?.unitId ?: presetUnitId ?: units.firstOrNull()?.id ?: 0L
     var unitIdx by remember { mutableStateOf(units.indexOfFirst { it.id == initUnitId }.coerceAtLeast(0)) }
@@ -193,6 +197,8 @@ private fun PaymentDialog(
             if (initial == null) 0 else payMethods.indexOf(initial.method).coerceAtLeast(0)
         )
     }
+    var receiptNo by remember { mutableStateOf(initial?.receiptNo ?: "") }
+    var bank by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
 
     AlertDialog(
@@ -218,6 +224,20 @@ private fun PaymentDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) { methodIdx = it }
                 OutlinedTextField(
+                    value = receiptNo, onValueChange = { receiptNo = it },
+                    label = { Text("شماره رسید پرداخت (در صورت وجود)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (initial == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = bank, onCheckedChange = { bank = it })
+                        Text(
+                            "ثبت به‌عنوان واریز در حساب بانکی ساختمان",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                OutlinedTextField(
                     value = note, onValueChange = { note = it },
                     label = { Text("توضیح") }, modifier = Modifier.fillMaxWidth()
                 )
@@ -227,18 +247,18 @@ private fun PaymentDialog(
             Button(
                 enabled = units.isNotEmpty() && Fmt.parse(amount) > 0,
                 onClick = {
-                    onSave(
-                        Payment(
-                            id = initial?.id ?: 0,
-                            unitId = units[unitIdx].id,
-                            amount = Fmt.parse(amount),
-                            epochDay = date,
-                            jDate = Jalali.formatJ(date),
-                            method = payMethods[methodIdx],
-                            note = note.trim(),
-                            createdAt = initial?.createdAt ?: System.currentTimeMillis()
-                        )
+                    val p = Payment(
+                        id = initial?.id ?: 0,
+                        unitId = units[unitIdx].id,
+                        amount = Fmt.parse(amount),
+                        epochDay = date,
+                        jDate = Jalali.formatJ(date),
+                        method = payMethods[methodIdx],
+                        receiptNo = receiptNo.trim(),
+                        note = note.trim(),
+                        createdAt = initial?.createdAt ?: System.currentTimeMillis()
                     )
+                    onSave(p, if (initial == null) bank else false)
                 }
             ) { Text("ذخیره") }
         },

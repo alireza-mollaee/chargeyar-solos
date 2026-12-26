@@ -22,14 +22,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,17 +48,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import ir.solosmarket.chargeyar.data.PayMethod
+import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.UnitEntity
 import ir.solosmarket.chargeyar.logic.Split
 import ir.solosmarket.chargeyar.ui.AppViewModel
 import ir.solosmarket.chargeyar.ui.ConfirmDialog
 import ir.solosmarket.chargeyar.ui.Danger
 import ir.solosmarket.chargeyar.ui.EmptyState
+import ir.solosmarket.chargeyar.ui.JDateField
+import ir.solosmarket.chargeyar.ui.LabeledDropdown
 import ir.solosmarket.chargeyar.ui.LocalRial
+import ir.solosmarket.chargeyar.ui.MoneyField
 import ir.solosmarket.chargeyar.ui.ScreenHeader
 import ir.solosmarket.chargeyar.ui.StatusChip
 import ir.solosmarket.chargeyar.ui.Success
+import ir.solosmarket.chargeyar.ui.payMethodLabel
+import ir.solosmarket.chargeyar.ui.payMethods
 import ir.solosmarket.chargeyar.util.Fmt
+import ir.solosmarket.chargeyar.util.Jalali
 
 @Composable
 fun UnitsScreen(vm: AppViewModel) {
@@ -64,13 +75,19 @@ fun UnitsScreen(vm: AppViewModel) {
     val exps by vm.expenses.collectAsState()
     val pays by vm.payments.collectAsState()
     val periods by vm.periods.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val fixedHist by vm.fixedList.collectAsState()
     val rial = LocalRial.current
 
     var editing by remember { mutableStateOf<UnitEntity?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<UnitEntity?>(null) }
+    var paying by remember { mutableStateOf<UnitEntity?>(null) }
 
-    val debt = Split.overallDebt(periods, units, exps.map { it.e }, cats, pays)
+    val debt = Split.overallDebt(
+        periods, units, exps.map { it.e }, cats, pays,
+        settings?.fixedChargeOn ?: false, fixedHist
+    )
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -136,6 +153,17 @@ fun UnitsScreen(vm: AppViewModel) {
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    if (d > 0) {
+                                        Button(
+                                            onClick = { paying = u },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Payments, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("ثبت پرداخت", style = MaterialTheme.typography.labelLarge)
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                    }
                                     TextButton(onClick = { editing = u }) { Text("ویرایش") }
                                     IconButton(onClick = { deleting = u }) {
                                         Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = Danger)
@@ -163,6 +191,14 @@ fun UnitsScreen(vm: AppViewModel) {
     if (editing != null) {
         UnitDialog(editing, onDismiss = { editing = null }, onSave = { vm.saveUnit(it); editing = null })
     }
+    if (paying != null) {
+        PayDebtDialog(
+            unit = paying!!,
+            debt = debt[paying!!.id] ?: 0L,
+            onDismiss = { paying = null },
+            onSave = { p, bank -> vm.savePayment(p, bank); paying = null }
+        )
+    }
     if (deleting != null) {
         ConfirmDialog(
             title = "حذف واحد",
@@ -171,6 +207,96 @@ fun UnitsScreen(vm: AppViewModel) {
             onDismiss = { deleting = null }
         )
     }
+}
+
+@Composable
+private fun PayDebtDialog(
+    unit: UnitEntity,
+    debt: Long,
+    onDismiss: () -> Unit,
+    onSave: (Payment, Boolean) -> Unit
+) {
+    var amount by remember { mutableStateOf(if (debt > 0) debt.toString() else "") }
+    var date by remember { mutableStateOf(Jalali.todayEpoch()) }
+    var methodIdx by remember { mutableStateOf(0) }
+    var receiptNo by remember { mutableStateOf("") }
+    var bank by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ثبت پرداخت واحد " + Fmt.toFa(unit.number)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (debt > 0) {
+                    Text(
+                        "بدهی فعلی این واحد: " + Fmt.money(debt, LocalRial.current),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Danger
+                    )
+                    OutlinedButton(
+                        onClick = { amount = debt.toString() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("پرداخت کامل بدهی (تسویه خودکار)") }
+                } else if (debt < 0) {
+                    Text(
+                        "این واحد بستانکار است (" + Fmt.money(-debt, LocalRial.current) + "). مبلغ دلخواه را ثبت کنید تا به بستانکاری آن اضافه شود.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                MoneyField("مبلغ پرداخت *", amount) { amount = it }
+                JDateField("تاریخ پرداخت", date) { date = it }
+                LabeledDropdown(
+                    "روش پرداخت",
+                    payMethods.map { payMethodLabel(it) },
+                    methodIdx,
+                    modifier = Modifier.fillMaxWidth()
+                ) { methodIdx = it }
+                OutlinedTextField(
+                    value = receiptNo, onValueChange = { receiptNo = it },
+                    label = { Text("شماره رسید پرداخت (در صورت وجود)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = bank, onCheckedChange = { bank = it })
+                    Text(
+                        "ثبت به‌عنوان واریز در حساب بانکی ساختمان",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                OutlinedTextField(
+                    value = note, onValueChange = { note = it },
+                    label = { Text("توضیح (مثلا قسط اول از سه قسط)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = Fmt.parse(amount) > 0,
+                onClick = {
+                    onSave(
+                        Payment(
+                            unitId = unit.id,
+                            amount = Fmt.parse(amount),
+                            epochDay = date,
+                            jDate = Jalali.formatJ(date),
+                            method = payMethods[methodIdx],
+                            receiptNo = receiptNo.trim(),
+                            note = note.trim(),
+                            createdAt = System.currentTimeMillis()
+                        ),
+                        bank
+                    )
+                }
+            ) { Text("ثبت پرداخت") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
+    )
 }
 
 @Composable
