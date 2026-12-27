@@ -1,5 +1,8 @@
 package ir.solosmarket.chargeyar.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,15 +48,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import ir.solosmarket.chargeyar.data.PayMethod
 import ir.solosmarket.chargeyar.data.SplitMethod
 import ir.solosmarket.chargeyar.util.Fmt
 import ir.solosmarket.chargeyar.util.Jalali
+import java.io.File
 
 object CatColors {
     val list = listOf(
@@ -325,20 +333,24 @@ fun MiniBars(data: List<MonthBar>, modifier: Modifier = Modifier) {
             val barW = slot * 0.30f
             data.forEachIndexed { i, b ->
                 val cx = slot * i + slot / 2f
-                val hIn = size.height * (b.income.toFloat() / max)
-                val hEx = size.height * (b.expense.toFloat() / max)
-                drawRoundRect(
-                    color = Success,
-                    topLeft = Offset(cx - barW - 2.dp.toPx(), size.height - hIn),
-                    size = Size(barW, hIn.coerceAtLeast(2f)),
-                    cornerRadius = CornerRadius(6f, 6f)
-                )
-                drawRoundRect(
-                    color = Danger,
-                    topLeft = Offset(cx + 2.dp.toPx(), size.height - hEx),
-                    size = Size(barW, hEx.coerceAtLeast(2f)),
-                    cornerRadius = CornerRadius(6f, 6f)
-                )
+                if (b.income > 0) {
+                    val hIn = size.height * (b.income.toFloat() / max)
+                    drawRoundRect(
+                        color = Success,
+                        topLeft = Offset(cx - barW - 2.dp.toPx(), size.height - hIn),
+                        size = Size(barW, hIn),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                }
+                if (b.expense > 0) {
+                    val hEx = size.height * (b.expense.toFloat() / max)
+                    drawRoundRect(
+                        color = Danger,
+                        topLeft = Offset(cx + 2.dp.toPx(), size.height - hEx),
+                        size = Size(barW, hEx),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -369,5 +381,84 @@ fun CollectProgress(paid: Long, total: Long) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+// ---------------- پیوست تصویر رسید (دوربین / گالری) ----------------
+
+/** انتخاب فعلی کاربر برای تصویر رسید */
+data class ReceiptPick(
+    val uri: Uri? = null,
+    val cameraRel: String? = null,
+    val remove: Boolean = false
+) {
+    val hasNew: Boolean get() = uri != null || cameraRel != null
+}
+
+/** ردیف انتخاب تصویر رسید: عکس‌برداری با دوربین یا انتخاب از گالری */
+@Composable
+fun ReceiptAttachRow(
+    initialPath: String?,
+    pick: ReceiptPick,
+    modifier: Modifier = Modifier,
+    onChange: (ReceiptPick) -> Unit
+) {
+    val ctx = LocalContext.current
+    var pendingRel by remember { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val rel = pendingRel
+        if (ok && rel != null) onChange(ReceiptPick(cameraRel = rel))
+        pendingRel = null
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onChange(ReceiptPick(uri = uri))
+    }
+
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    try {
+                        val dir = File(ctx.filesDir, "receipts")
+                        if (!dir.exists()) dir.mkdirs()
+                        val f = File(dir, "cam_" + System.currentTimeMillis() + ".jpg")
+                        pendingRel = "receipts/" + f.name
+                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
+                        camera.launch(uri)
+                    } catch (e: Exception) {
+                        pendingRel = null
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                Spacer(Modifier.size(6.dp))
+                Text("عکس با دوربین")
+            }
+            OutlinedButton(
+                onClick = { gallery.launch("image/*") },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                Spacer(Modifier.size(6.dp))
+                Text("انتخاب از گالری")
+            }
+        }
+        when {
+            pick.hasNew -> Text(
+                if (pick.cameraRel != null) "عکس گرفته شد و در زمان ذخیره پیوست می‌شود"
+                else "تصویر انتخاب شد و در زمان ذخیره پیوست می‌شود",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            initialPath != null && pick.remove -> Text(
+                "تصویر قبلی حذف خواهد شد.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            initialPath != null -> TextButton(onClick = { onChange(ReceiptPick(remove = true)) }) {
+                Text("حذف تصویر پیوست‌شده", color = Danger)
+            }
+        }
     }
 }

@@ -2,6 +2,7 @@ package ir.solosmarket.chargeyar.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -104,13 +106,33 @@ fun CalendarScreen(vm: AppViewModel) {
     val y = ym / 100
     val m = ym % 100
     val todayEpoch = remember { Jalali.todayEpoch() }
-    val selEpoch = Jalali.epochFromJalali(y, m, selDay)
+    var selEpoch = Jalali.epochFromJalali(y, m, selDay)
+
+    // نگه‌داشتن روز انتخاب‌شده در محدوده طول ماه پس از تغییر ماه
+    if (selDay > Jalali.monthLen(y, m)) {
+        selDay = Jalali.monthLen(y, m)
+        selEpoch = Jalali.epochFromJalali(y, m, selDay)
+    }
+
+    /** جابه‌جایی بین روزها با گام مشخص (مثلا روز قبل یا بعد) */
+    fun moveDay(delta: Long) {
+        val target = selEpoch + delta * 86400000L
+        val j = Jalali.fromEpoch(target)
+        ym = j[0] * 100 + j[1]
+        selDay = j[2]
+    }
+    fun goToday() {
+        val j = Jalali.fromEpoch(todayEpoch)
+        ym = j[0] * 100 + j[1]
+        selDay = j[2]
+    }
 
     val dayEvents = remember(events, ym) {
         events.groupBy { it.epochDay }
     }
     val selEvents = dayEvents[selEpoch] ?: emptyList()
     val unitMap = units.associate { it.id to it.number }
+    val hasEventsOn = remember(dayEvents) { dayEvents.keys }
 
     var showAdd by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<CalendarEvent?>(null) }
@@ -151,7 +173,7 @@ fun CalendarScreen(vm: AppViewModel) {
             }
             Spacer(Modifier.height(8.dp))
 
-            CalendarGrid(y, m, dayEvents, selDay, todayEpoch) { d -> selDay = d }
+            CalendarGrid(y, m, dayEvents, selDay, todayEpoch, hasEventsOn) { d -> selDay = d }
             Spacer(Modifier.height(8.dp))
 
             // legend
@@ -168,12 +190,29 @@ fun CalendarScreen(vm: AppViewModel) {
             }
             Spacer(Modifier.height(12.dp))
 
-            Text(
-                "وقایع روز " + Fmt.toFa(Jalali.formatJ(selEpoch)),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            // ناوبری بین روزها: روز بعد / روز قبل / عنوان روز / امروز
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { moveDay(1) }) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "روز بعد")
+                }
+                IconButton(onClick = { moveDay(-1) }) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = "روز قبل")
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "وقایع روز " + Fmt.toFa(Jalali.formatJ(selEpoch)),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { goToday() }) {
+                    Icon(Icons.Filled.Today, contentDescription = "برو به امروز", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
             Spacer(Modifier.height(8.dp))
 
             if (selEvents.isEmpty()) {
@@ -262,6 +301,7 @@ private fun CalendarGrid(
     dayEvents: Map<Long, List<CalendarEvent>>,
     selDay: Int,
     todayEpoch: Long,
+    hasEventsOn: Set<Long>,
     onSelect: (Int) -> Unit
 ) {
     val weekHead = listOf("ش", "ی", "د", "س", "چ", "پ", "ج")
@@ -310,9 +350,11 @@ private fun CalendarGrid(
                                 val evts = dayEvents[epoch] ?: emptyList()
                                 val isSel = day == selDay
                                 val isToday = epoch == todayEpoch
+                                val hasEvent = hasEventsOn.contains(epoch)
                                 Column(
                                     Modifier
                                         .fillMaxSize()
+                                        .clickable { onSelect(day) }
                                         .background(
                                             when {
                                                 isSel -> MaterialTheme.colorScheme.primary
@@ -321,8 +363,14 @@ private fun CalendarGrid(
                                             RoundedCornerShape(8.dp)
                                         )
                                         .border(
-                                            width = if (isToday && !isSel) 1.5.dp else 0.dp,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            width = when {
+                                                isToday && !isSel -> 1.5.dp
+                                                hasEvent && !isSel -> 1.dp
+                                                else -> 0.dp
+                                            },
+                                            color = if (hasEvent && !isToday && !isSel)
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                            else MaterialTheme.colorScheme.primary,
                                             shape = RoundedCornerShape(8.dp)
                                         ),
                                     horizontalAlignment = Alignment.CenterHorizontally,
