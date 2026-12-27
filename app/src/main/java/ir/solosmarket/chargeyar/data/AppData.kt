@@ -26,6 +26,9 @@ enum class BankTxKind { DEPOSIT, WITHDRAW }
 enum class BankTxSource { MANUAL, PAYMENT, EXPENSE, INCOME }
 enum class EventType { PAYMENT, BILL, EXPENSE, REPAIR, INSTALLMENT, NOTE, OTHER }
 
+/** رابطه ساکن با واحد: مالک یا مستأجر */
+enum class OccupantType { OWNER, TENANT }
+
 @Entity(tableName = "units")
 data class UnitEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -37,8 +40,32 @@ data class UnitEntity(
     val residents: Int = 1,
     val parking: Int = 0,
     val storage: Int = 0,
-    val notes: String = ""
+    val notes: String = "",
+    @ColumnInfo(defaultValue = "OWNER") val occupantType: OccupantType = OccupantType.OWNER,
+    @ColumnInfo(defaultValue = "") val tenantName: String = "",
+    @ColumnInfo(defaultValue = "") val ownerPhone: String = "",
+    @ColumnInfo(defaultValue = "0") val initialDebt: Long = 0
 )
+
+/** نام ساکن واحد (مستأجر در صورت اجاره، وگرنه مالک) */
+fun UnitEntity.residentName(): String =
+    if (occupantType == OccupantType.TENANT) tenantName else ownerName
+
+/** نام مالک واقعی؛ فقط وقتی ساکن مستأجر است نمایش داده می‌شود */
+fun UnitEntity.realOwnerLabel(): String? =
+    if (occupantType == OccupantType.TENANT && ownerName.isNotBlank()) ownerName else null
+
+/** برچسب کامل ساکن برای نمایش: "علی محمدی (مستأجر) — مالک: رضایی" */
+fun UnitEntity.occupantLabel(): String {
+    val res = residentName()
+    return when {
+        occupantType == OccupantType.TENANT && res.isNotBlank() && ownerName.isNotBlank() ->
+            res + " (مستأجر) — مالک: " + ownerName
+        occupantType == OccupantType.TENANT && res.isNotBlank() -> res + " (مستأجر)"
+        res.isNotBlank() -> res
+        else -> ""
+    }
+}
 
 @Entity(tableName = "categories")
 data class ExpenseCategory(
@@ -74,7 +101,8 @@ data class Payment(
     val method: PayMethod = PayMethod.CASH,
     @ColumnInfo(defaultValue = "") val receiptNo: String = "",
     val note: String = "",
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    val receiptPath: String? = null
 )
 
 @Entity(tableName = "other_income")
@@ -234,6 +262,9 @@ interface ExpenseDao {
 
     @Query("SELECT * FROM expenses ORDER BY epochDay DESC, id DESC")
     suspend fun listOnce(): List<Expense>
+
+    @Query("SELECT * FROM expenses WHERE id = :id")
+    suspend fun byId(id: Long): Expense?
 
     @Query("SELECT * FROM expenses")
     suspend fun listAll(): List<Expense>
@@ -422,7 +453,7 @@ interface FixedDao {
         OtherIncome::class, ChargePeriod::class, InsurancePolicy::class, Settings::class,
         BankAccount::class, BankTx::class, CalendarEvent::class, FixedCharge::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -442,6 +473,17 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var inst: AppDatabase? = null
 
+        /** v2 -> v3: payment receipt images, owner/tenant distinction, opening debt per unit */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE payments ADD COLUMN receiptPath TEXT")
+                db.execSQL("ALTER TABLE units ADD COLUMN occupantType TEXT NOT NULL DEFAULT 'OWNER'")
+                db.execSQL("ALTER TABLE units ADD COLUMN tenantName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE units ADD COLUMN ownerPhone TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE units ADD COLUMN initialDebt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /** v1 -> v2: keeps all existing user data, adds receipt numbers, bank, events, fixed charge */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -457,7 +499,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(ctx: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "chargeyar.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration()
                 .build().also { inst = it }
         }
