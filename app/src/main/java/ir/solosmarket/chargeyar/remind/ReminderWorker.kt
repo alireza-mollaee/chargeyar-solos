@@ -23,12 +23,15 @@ class ReminderWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val db = AppDatabase.get(applicationContext)
             val units = db.unitDao().listOnce()
             if (units.isEmpty()) return Result.success()
+            val st = db.settingsDao().getOnce()
             val debt = Split.overallDebt(
                 db.periodDao().listOnce(),
                 units,
                 db.expenseDao().listAll(),
                 db.catDao().listOnce(),
-                db.payDao().listOnce()
+                db.payDao().listOnce(),
+                st?.fixedChargeOn ?: false,
+                db.fixedDao().listOnce()
             )
             val debtors = debt.values.count { it > 0 }
             if (debtors == 0) return Result.success()

@@ -2,6 +2,7 @@ package ir.solosmarket.chargeyar.logic
 
 import ir.solosmarket.chargeyar.data.BaseType
 import ir.solosmarket.chargeyar.data.CatCfg
+import ir.solosmarket.chargeyar.data.CatPayer
 import ir.solosmarket.chargeyar.data.ChargePeriod
 import ir.solosmarket.chargeyar.data.Expense
 import ir.solosmarket.chargeyar.data.ExpenseCategory
@@ -13,6 +14,12 @@ import ir.solosmarket.chargeyar.data.UnitEntity
 import ir.solosmarket.chargeyar.util.Fmt
 import ir.solosmarket.chargeyar.util.Jalali
 import kotlin.math.floor
+
+/** دسته‌های «قبض» (آب/برق/گاز/تلفن) برای برچسب‌گذاری و گزارش */
+object Cats {
+    fun isBill(name: String): Boolean =
+        listOf("آب", "برق", "گاز", "تلفن", "قبض").any { name.contains(it) }
+}
 
 /** Fixed monthly charge (شارژ ثابت) helpers */
 object Fixed {
@@ -122,7 +129,20 @@ object Split {
         }
     }
 
-    /** Shares for all units of a period. Expenses are filtered to period range internally. */
+    /** توزیع یک مبلغ بین واحدها بر اساس روش تقسیم (برای هزینه‌های خارج از دوره‌ها) */
+    fun distribute(
+        amount: Long,
+        method: SplitMethod,
+        cfg: CatCfg?,
+        units: List<UnitEntity>
+    ): List<Long> = amountsFor(method, cfg, amount, units)
+
+    /** آیا این هزینه داخل بازهٔ دورهٔ شارژ است؟ */
+    private fun inAnyPeriod(e: Expense, periods: List<ChargePeriod>): Boolean =
+        periods.any { e.epochDay >= it.fromEpoch && e.epochDay <= it.toEpoch }
+
+    /** Shares for all units of a period. Expenses are filtered to period range internally.
+     *  دسته‌هایی که «از مالک ساختمان» وصول می‌شوند در سهم واحدها لحاظ نمی‌شوند. */
     fun computePeriod(
         period: ChargePeriod,
         cfg: PeriodCfg,
@@ -130,6 +150,7 @@ object Split {
         expenses: List<Expense>,
         cats: List<ExpenseCategory>
     ): List<PeriodLine> {
+        val payerCats = cats.filter { it.payer == CatPayer.BUILDING_OWNER }.map { it.id }.toSet()
         val amounts = HashMap<Long, Long>()
         expenses.forEach { e ->
             if (e.epochDay >= period.fromEpoch && e.epochDay <= period.toEpoch) {
@@ -137,7 +158,7 @@ object Split {
             }
         }
         val perUnit = Array(units.size) { HashMap<Long, Long>() }
-        cfg.cats.filter { it.include }.forEach { cc ->
+        cfg.cats.filter { it.include && it.catId !in payerCats }.forEach { cc ->
             val amount = amounts[cc.catId] ?: 0L
             if (amount <= 0) return@forEach
             val parts = amountsFor(cc.method, cc, amount, units)
@@ -156,10 +177,15 @@ object Split {
         }
     }
 
-    /** debt > 0 → unit owes; debt < 0 → unit has credit.
+    /** debt > 0 → unit owes; debt < 0 → unit has credit (مازاد پرداخت).
      *  In fixed-charge mode (fixedOn=true) due accrues monthly per unit from the
      *  fixed-charge history instead of being computed from periods.
-     *  initialDebt (بدهی اولیه واحد / مانده از قبل) is always added to the due. */
+     *  initialDebt (بدهی اولیه واحد / مانده از قبل) is always added to the due.
+     *
+     *  اصلاح محاسبه: هزینه‌های ثبت‌شده خارج از بازهٔ همهٔ دوره‌ها (مثل قبض‌هایی که
+     *  بعد از ساخت دوره وارد شده‌اند) نیز به سهم واحدها اضافه می‌شوند تا جمع
+     *  «شارژ + قبض» درست وصول شود. دسته‌های «از مالک ساختمان» از سهم واحدها
+     *  حذف می‌شوند. */
     fun overallDebt(
         periods: List<ChargePeriod>,
         units: List<UnitEntity>,
@@ -169,25 +195,79 @@ object Split {
         fixedOn: Boolean = false,
         fixedHistory: List<FixedCharge> = emptyList()
     ): Map<Long, Long> {
+        val stats = overallStats(periods, units, expenses, cats, payments, fixedOn, fixedHistory)
+        return stats.balances
+    }
+
+    /** محاسبهٔ کامل: بدهی هر واحد + جمع‌های کل برای داشبورد و گزارش‌ها */
+    fun overallStats(
+        periods: List<ChargePeriod>,
+        units: List<UnitEntity>,
+        expenses: List<Expense>,
+        cats: List<ExpenseCategory>,
+        payments: List<Payment>,
+        fixedOn: Boolean = false,
+        fixedHistory: List<FixedCharge> = emptyList()
+    ): DebtStats {
         val paid = HashMap<Long, Long>()
         payments.forEach { paid[it.unitId] = (paid[it.unitId] ?: 0L) + it.amount }
-        val out = HashMap<Long, Long>()
+        val due = HashMap<Long, Long>()
         if (fixedOn && fixedHistory.isNotEmpty()) {
             val start = fixedHistory.minOf { it.fromYm }
             val dueFixed = Fixed.accruedPerUnit(fixedHistory, start, Fixed.todayYm())
-            units.forEach { u -> out[u.id] = dueFixed + u.initialDebt - (paid[u.id] ?: 0L) }
-            return out
-        }
-        val due = HashMap<Long, Long>()
-        periods.forEach { p ->
-            computePeriod(p, PeriodCfg.fromJson(p.configJson), units, expenses, cats).forEach { l ->
-                due[l.unitId] = (due[l.unitId] ?: 0L) + l.total
+            units.forEach { u -> due[u.id] = dueFixed + u.initialDebt }
+        } else {
+            periods.forEach { p ->
+                computePeriod(p, PeriodCfg.fromJson(p.configJson), units, expenses, cats).forEach { l ->
+                    due[l.unitId] = (due[l.unitId] ?: 0L) + l.total
+                }
+            }
+            // هزینه‌های خارج از بازهٔ دوره‌ها (قبض‌ها/هزینه‌هایی که بعداً ثبت شده‌اند)
+            val orphan = expenses.filter { !inAnyPeriod(it, periods) }
+                .groupBy { it.categoryId }
+            orphan.forEach { (catId, list) ->
+                val cat = cats.firstOrNull { it.id == catId } ?: return@forEach
+                if (cat.payer == CatPayer.BUILDING_OWNER) return@forEach
+                val amount = list.sumOf { it.amount }
+                if (amount <= 0) return@forEach
+                val parts = distribute(amount, list.firstOrNull()?.methodOverride ?: cat.method, null, units)
+                parts.forEachIndexed { i, p ->
+                    if (p != 0L) due[units[i].id] = (due[units[i].id] ?: 0L) + p
+                }
             }
         }
-        units.forEach { u -> out[u.id] = (due[u.id] ?: 0L) + u.initialDebt - (paid[u.id] ?: 0L) }
-        return out
+        val balances = HashMap<Long, Long>()
+        units.forEach { u -> balances[u.id] = (due[u.id] ?: 0L) - (paid[u.id] ?: 0L) }
+        val debtors = units.mapNotNull { u -> balances[u.id]?.takeIf { it > 0 } }
+        val creditors = units.mapNotNull { u -> balances[u.id]?.takeIf { it < 0 }?.let { -it } }
+        return DebtStats(
+            balances = balances,
+            dues = due,
+            paid = paid,
+            totalDue = due.values.sum(),
+            totalPaid = paid.values.sum(),
+            debtorsCount = debtors.size,
+            debtorsTotal = debtors.sum(),
+            creditorsCount = creditors.size,
+            creditorsTotal = creditors.sum(),
+            settledCount = units.count { (balances[it.id] ?: 0L) == 0L }
+        )
     }
 }
+
+/** خلاصهٔ وضعیت بدهی/بستانکاری ساختمان برای داشبورد و گزارش‌ها */
+data class DebtStats(
+    val balances: Map<Long, Long>,
+    val dues: Map<Long, Long>,
+    val paid: Map<Long, Long>,
+    val totalDue: Long,
+    val totalPaid: Long,
+    val debtorsCount: Int,
+    val debtorsTotal: Long,
+    val creditorsCount: Int,
+    val creditorsTotal: Long,
+    val settledCount: Int
+)
 
 object Calc {
 
@@ -195,6 +275,8 @@ object Calc {
         start: Long,
         payments: List<Payment>,
         incomes: List<ir.solosmarket.chargeyar.data.OtherIncome>,
-        expenses: List<Expense>
-    ): Long = start + payments.sumOf { it.amount } + incomes.sumOf { it.amount } - expenses.sumOf { it.amount }
+        expenses: List<Expense>,
+        essential: List<ir.solosmarket.chargeyar.data.EssentialExpense> = emptyList()
+    ): Long = start + payments.sumOf { it.amount } + incomes.sumOf { it.amount } -
+            expenses.sumOf { it.amount } - essential.sumOf { it.amount }
 }
