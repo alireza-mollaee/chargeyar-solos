@@ -81,9 +81,9 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
         pays.filter { pm -> pm.epochDay >= it.fromEpoch && pm.epochDay <= it.toEpoch }.sumOf { pm -> pm.amount }
     } ?: 0L
 
-    val bars = remember(pays, incomes, expList) {
-        val tj = Jalali.fromEpoch(Jalali.todayEpoch())
-        val out = mutableListOf<MonthBar>()
+    val bars = remember(pays, incomes, expList, today) {
+        val tj = Jalali.fromEpoch(today)
+        val all = mutableListOf<MonthBar>()
         var y = tj[0]
         var m = tj[1]
         repeat(6) {
@@ -94,10 +94,12 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
             val inc = pays.filter { it.epochDay >= start && it.epochDay < end }.sumOf { it.amount } +
                     incomes.filter { it.epochDay >= start && it.epochDay < end }.sumOf { it.amount }
             val exp = expList.filter { it.epochDay >= start && it.epochDay < end }.sumOf { it.amount }
-            out.add(0, MonthBar(Jalali.monthNames[m - 1], inc, exp))
+            all.add(0, MonthBar(Jalali.monthNames[m - 1], inc, exp))
             if (m == 1) { y -= 1; m = 12 } else { m -= 1 }
         }
-        out.toList()
+        // حذف ماه‌های خالی از ابتدای نمودار؛ فقط ماه‌هایی که دریافتی یا هزینه داشته‌اند نمایش داده می‌شوند
+        val firstData = all.indexOfFirst { it.income > 0 || it.expense > 0 }
+        if (firstData >= 0) all.subList(firstData, all.size).toList() else emptyList()
     }
 
     Column(
@@ -278,21 +280,30 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.padding(end = 4.dp).height(10.dp).width(10.dp)
-                            .background(Success, CircleShape)
+                if (bars.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "در ۶ ماه اخیر دریافتی یا هزینه‌ای ثبت نشده است. با ثبت پرداخت و هزینه، نمودار نمایش داده می‌شود.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text("دریافتی", style = MaterialTheme.typography.labelSmall)
-                    Spacer(Modifier.width(12.dp))
-                    Box(
-                        Modifier.padding(end = 4.dp).height(10.dp).width(10.dp)
-                            .background(Danger, CircleShape)
-                    )
-                    Text("هزینه", style = MaterialTheme.typography.labelSmall)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.padding(end = 4.dp).height(10.dp).width(10.dp)
+                                .background(Success, CircleShape)
+                        )
+                        Text("دریافتی", style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.width(12.dp))
+                        Box(
+                            Modifier.padding(end = 4.dp).height(10.dp).width(10.dp)
+                                .background(Danger, CircleShape)
+                        )
+                        Text("هزینه", style = MaterialTheme.typography.labelSmall)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    MiniBars(bars)
                 }
-                Spacer(Modifier.height(8.dp))
-                MiniBars(bars)
             }
         }
         Spacer(Modifier.height(12.dp))

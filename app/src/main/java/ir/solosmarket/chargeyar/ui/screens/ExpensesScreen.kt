@@ -1,8 +1,6 @@
 package ir.solosmarket.chargeyar.ui.screens
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Paid
 import androidx.compose.material.icons.filled.Print
@@ -64,6 +61,8 @@ import ir.solosmarket.chargeyar.ui.JDateField
 import ir.solosmarket.chargeyar.ui.LabeledDropdown
 import ir.solosmarket.chargeyar.ui.LocalRial
 import ir.solosmarket.chargeyar.ui.MoneyField
+import ir.solosmarket.chargeyar.ui.ReceiptAttachRow
+import ir.solosmarket.chargeyar.ui.ReceiptPick
 import ir.solosmarket.chargeyar.ui.methodLabel
 import ir.solosmarket.chargeyar.ui.splitMethods
 import ir.solosmarket.chargeyar.util.Fmt
@@ -216,10 +215,7 @@ fun ExpenseDialog(
     onDismiss: () -> Unit,
     onSave: (Expense, Uri?, Boolean) -> Unit
 ) {
-    var pickedUri by remember { mutableStateOf<Uri?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) pickedUri = uri
-    }
+    var pick by remember { mutableStateOf(ReceiptPick()) }
     val initCatId = initial?.c?.id ?: presetCatId ?: cats.firstOrNull()?.id ?: 0L
     var catIdx by remember { mutableStateOf(cats.indexOfFirst { it.id == initCatId }.coerceAtLeast(0)) }
     var title by remember { mutableStateOf(initial?.e?.title ?: "") }
@@ -230,7 +226,6 @@ fun ExpenseDialog(
     var receiptNo by remember { mutableStateOf(initial?.e?.receiptNo ?: "") }
     var bank by remember { mutableStateOf(false) }
     var desc by remember { mutableStateOf(initial?.e?.description ?: "") }
-    var removeReceipt by remember { mutableStateOf(false) }
 
     val methodOptions = listOf("پیش‌فرض دسته") + splitMethods.take(3).map { methodLabel(it) }
 
@@ -278,19 +273,7 @@ fun ExpenseDialog(
                         )
                     }
                 }
-                OutlinedButton(onClick = { pick.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Filled.AttachFile, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (pickedUri != null) "رسید انتخاب شد" else "پیوست فایل رسید")
-                }
-                if (initial?.e?.receiptPath != null && !removeReceipt) {
-                    TextButton(onClick = { removeReceipt = true }) {
-                        Text("حذف رسید پیوست‌شده", color = Color(0xFFC0392B))
-                    }
-                }
-                if (removeReceipt) {
-                    Text("رسید حذف خواهد شد.", style = MaterialTheme.typography.labelSmall)
-                }
+                ReceiptAttachRow(initialPath = initial?.e?.receiptPath, pick = pick) { pick = it }
             }
         },
         confirmButton = {
@@ -307,11 +290,12 @@ fun ExpenseDialog(
                             jDate = Jalali.formatJ(date),
                             description = desc.trim(),
                             methodOverride = if (methodIdx == 0) null else splitMethods[methodIdx - 1],
-                            receiptPath = if (removeReceipt) null else initial?.e?.receiptPath,
+                            receiptPath = if (pick.remove) null
+                                else pick.cameraRel ?: initial?.e?.receiptPath,
                             receiptNo = receiptNo.trim(),
                             createdAt = initial?.e?.createdAt ?: System.currentTimeMillis()
                         ),
-                        pickedUri,
+                        pick.uri,
                         bank
                     )
                 }

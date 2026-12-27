@@ -17,6 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -38,10 +41,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.PayMethod
+import ir.solosmarket.chargeyar.print.Receipts
 import ir.solosmarket.chargeyar.ui.AppViewModel
 import ir.solosmarket.chargeyar.ui.ConfirmDialog
 import ir.solosmarket.chargeyar.ui.EmptyState
@@ -49,6 +54,8 @@ import ir.solosmarket.chargeyar.ui.JDateField
 import ir.solosmarket.chargeyar.ui.LabeledDropdown
 import ir.solosmarket.chargeyar.ui.LocalRial
 import ir.solosmarket.chargeyar.ui.MoneyField
+import ir.solosmarket.chargeyar.ui.ReceiptAttachRow
+import ir.solosmarket.chargeyar.ui.ReceiptPick
 import ir.solosmarket.chargeyar.ui.Success
 import ir.solosmarket.chargeyar.ui.payMethodLabel
 import ir.solosmarket.chargeyar.ui.payMethods
@@ -60,6 +67,7 @@ fun PaymentsScreen(vm: AppViewModel) {
     val units by vm.units.collectAsState()
     val pays by vm.payments.collectAsState()
     val rial = LocalRial.current
+    val ctx = LocalContext.current
 
     var filterIdx by remember { mutableStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
@@ -131,6 +139,17 @@ fun PaymentsScreen(vm: AppViewModel) {
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    if (p.receiptPath != null) {
+                                        IconButton(onClick = { Receipts.open(ctx, p.receiptPath!!) }) {
+                                            Icon(Icons.Filled.Visibility, contentDescription = "مشاهده تصویر رسید")
+                                        }
+                                        IconButton(onClick = { Receipts.print(ctx, p.receiptPath!!) }) {
+                                            Icon(Icons.Filled.Print, contentDescription = "چاپ تصویر رسید")
+                                        }
+                                        IconButton(onClick = { Receipts.share(ctx, p.receiptPath!!) }) {
+                                            Icon(Icons.Filled.Share, contentDescription = "اشتراک تصویر رسید")
+                                        }
+                                    }
                                     TextButton(onClick = { editing = p }) { Text("ویرایش") }
                                     IconButton(onClick = { deleting = p }) {
                                         Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = Color(0xFFC0392B))
@@ -158,7 +177,7 @@ fun PaymentsScreen(vm: AppViewModel) {
             presetUnitId = if (filterIdx > 0) units[filterIdx - 1].id else null,
             units = units,
             onDismiss = { showAdd = false },
-            onSave = { p, bank -> vm.savePayment(p, bank); showAdd = false }
+            onSave = { p, bank, pick -> vm.savePayment(p, bank, pick); showAdd = false }
         )
     }
     if (editing != null) {
@@ -167,14 +186,14 @@ fun PaymentsScreen(vm: AppViewModel) {
             presetUnitId = null,
             units = units,
             onDismiss = { editing = null },
-            onSave = { p, _ -> vm.savePayment(p); editing = null }
+            onSave = { p, _, pick -> vm.savePayment(p, receipt = pick); editing = null }
         )
     }
     if (deleting != null) {
         ConfirmDialog(
             title = "حذف پرداخت",
-            text = "این پرداخت حذف شود؟",
-            onConfirm = { vm.deletePayment(deleting!!.id) },
+            text = "این پرداخت و تصویر رسید پیوست آن حذف شود؟",
+            onConfirm = { vm.deletePayment(deleting!!) },
             onDismiss = { deleting = null }
         )
     }
@@ -186,20 +205,22 @@ private fun PaymentDialog(
     presetUnitId: Long?,
     units: List<ir.solosmarket.chargeyar.data.UnitEntity>,
     onDismiss: () -> Unit,
-    onSave: (Payment, Boolean) -> Unit
+    onSave: (Payment, Boolean, ReceiptPick) -> Unit
 ) {
     val initUnitId = initial?.unitId ?: presetUnitId ?: units.firstOrNull()?.id ?: 0L
     var unitIdx by remember { mutableStateOf(units.indexOfFirst { it.id == initUnitId }.coerceAtLeast(0)) }
     var amount by remember { mutableStateOf(if (initial != null && initial.amount > 0) initial.amount.toString() else "") }
     var date by remember { mutableStateOf(initial?.epochDay ?: Jalali.todayEpoch()) }
+    val mo = initial?.method
     var methodIdx by remember {
         mutableStateOf(
-            if (initial == null) 0 else payMethods.indexOf(initial.method).coerceAtLeast(0)
+            if (initial == null) 0 else payMethods.indexOf(mo).coerceAtLeast(0)
         )
     }
     var receiptNo by remember { mutableStateOf(initial?.receiptNo ?: "") }
     var bank by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
+    var pick by remember { mutableStateOf(ReceiptPick()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -217,6 +238,11 @@ private fun PaymentDialog(
                 ) { unitIdx = it }
                 MoneyField("مبلغ پرداخت", amount) { amount = it }
                 JDateField("تاریخ پرداخت", date) { date = it }
+                Text(
+                    "برای ثبت پرداخت ماه‌های گذشته، تاریخ را به روز مورد نظر تغییر دهید.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 LabeledDropdown(
                     "روش پرداخت",
                     payMethods.map { payMethodLabel(it) },
@@ -228,6 +254,7 @@ private fun PaymentDialog(
                     label = { Text("شماره رسید پرداخت (در صورت وجود)") },
                     modifier = Modifier.fillMaxWidth()
                 )
+                ReceiptAttachRow(initialPath = initial?.receiptPath, pick = pick) { pick = it }
                 if (initial == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = bank, onCheckedChange = { bank = it })
@@ -256,9 +283,10 @@ private fun PaymentDialog(
                         method = payMethods[methodIdx],
                         receiptNo = receiptNo.trim(),
                         note = note.trim(),
-                        createdAt = initial?.createdAt ?: System.currentTimeMillis()
+                        createdAt = initial?.createdAt ?: System.currentTimeMillis(),
+                        receiptPath = initial?.receiptPath
                     )
-                    onSave(p, if (initial == null) bank else false)
+                    onSave(p, if (initial == null) bank else false, pick)
                 }
             ) { Text("ذخیره") }
         },
