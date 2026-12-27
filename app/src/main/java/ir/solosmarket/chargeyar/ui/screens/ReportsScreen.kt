@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ir.solosmarket.chargeyar.data.PeriodCfg
+import ir.solosmarket.chargeyar.data.occupantLabel
 import ir.solosmarket.chargeyar.logic.Calc
 import ir.solosmarket.chargeyar.logic.Split
 import ir.solosmarket.chargeyar.print.Printer
@@ -119,7 +120,7 @@ private fun UnitReport(vm: AppViewModel) {
 
         SectionCard("صورت‌حساب واحد " + Fmt.toFa(u.number)) {
             Text(
-                if (u.ownerName.isNotBlank()) "ساکن: " + u.ownerName else "",
+                if (u.occupantLabel().isNotBlank()) "ساکن: " + u.occupantLabel() else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

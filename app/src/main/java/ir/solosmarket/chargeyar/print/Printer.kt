@@ -18,6 +18,7 @@ import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.PeriodCfg
 import ir.solosmarket.chargeyar.data.Settings
 import ir.solosmarket.chargeyar.data.UnitEntity
+import ir.solosmarket.chargeyar.data.occupantLabel
 import ir.solosmarket.chargeyar.logic.PeriodLine
 import ir.solosmarket.chargeyar.logic.Split
 import ir.solosmarket.chargeyar.ui.methodLabel
@@ -263,6 +264,12 @@ object Printer {
                 .append("</td><td class=\"g\">").append(Fmt.money(paidP, rial))
                 .append("</td><td class=\"").append(cls).append("\">").append(Fmt.money(bal, rial)).append("</td></tr>")
         }
+        if (unit.initialDebt != 0L) {
+            dueAll += unit.initialDebt
+            sb.append("<tr><td>بدهی قبلی</td><td>مانده شارژ از قبل شروع ثبت در برنامه</td><td class=\"r\">")
+                .append(Fmt.money(unit.initialDebt, rial)).append("</td><td>—</td><td class=\"r\">")
+                .append(Fmt.money(unit.initialDebt, rial)).append("</td></tr>")
+        }
         sb.append("<tr><th colspan=\"2\">جمع کل</th><th>")
             .append(Fmt.money(dueAll, rial)).append("</th><th class=\"g\">")
             .append(Fmt.money(paidAll, rial)).append("</th><th class=\"")
@@ -282,7 +289,7 @@ object Printer {
         sb.append("</table>")
         return shell(
             "صورت‌حساب واحد " + Fmt.toFa(unit.number) +
-                    (if (unit.ownerName.isNotBlank()) " — " + esc(unit.ownerName) else ""),
+                    (if (unit.occupantLabel().isNotBlank()) " — " + esc(unit.occupantLabel()) else ""),
             sb.toString(), s?.ownerName
         )
     }
@@ -300,7 +307,7 @@ object Printer {
         var dueAll = 0L
         val sb = StringBuilder()
         sb.append("شارژیار سولوس — صورت‌حساب واحد ").append(Fmt.toFa(unit.number)).append("\n")
-        if (unit.ownerName.isNotBlank()) sb.append("ساکن: ").append(unit.ownerName).append("\n")
+        if (unit.occupantLabel().isNotBlank()) sb.append("ساکن: ").append(unit.occupantLabel()).append("\n")
         sb.append("\n")
         periods.forEach { p ->
             val line = Split.computePeriod(p, PeriodCfg.fromJson(p.configJson), listOf(unit), expList, cats).firstOrNull()
@@ -310,6 +317,10 @@ object Printer {
             sb.append("دوره ").append(p.title).append(": سهم ").append(Fmt.num(due))
                 .append("، پرداخت ").append(Fmt.num(paidP))
                 .append("، مانده ").append(Fmt.num(due - paidP)).append("\n")
+        }
+        if (unit.initialDebt != 0L) {
+            dueAll += unit.initialDebt
+            sb.append("بدهی قبلی (مانده از قبل): ").append(Fmt.num(unit.initialDebt)).append("\n")
         }
         val paidAll = unitPays.sumOf { it.amount }
         sb.append("\nجمع سهم: ").append(Fmt.num(dueAll))
@@ -365,7 +376,7 @@ object Printer {
         sb.append("</table>")
 
         sb.append("<h2>بدهی/بستانکاری واحدها</h2>")
-        sb.append("<table><tr><th>واحد</th><th>مالک/ساکن</th><th>وضعیت</th></tr>")
+        sb.append("<table><tr><th>واحد</th><th>ساکن / مالک</th><th>وضعیت</th></tr>")
         val debt = Split.overallDebt(
             periods, units, expList, cats, pays,
             fixedOn, fixedHistory
@@ -376,7 +387,7 @@ object Printer {
             else if (d < 0) "<span class=\"g\">بستانکار: " + Fmt.money(-d, rial) + "</span>"
             else "تسویه‌شده"
             sb.append("<tr><td>واحد ").append(Fmt.toFa(u.number)).append("</td><td>")
-                .append(esc(u.ownerName.ifBlankOrDefault())).append("</td><td>").append(status).append("</td></tr>")
+                .append(esc(u.occupantLabel().ifBlankOrDefault())).append("</td><td>").append(status).append("</td></tr>")
         }
         sb.append("</table>")
         return shell("گزارش کامل ساختمان", sb.toString(), s?.ownerName)
