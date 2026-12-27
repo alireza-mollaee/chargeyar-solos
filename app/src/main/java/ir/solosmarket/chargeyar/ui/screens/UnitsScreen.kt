@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import ir.solosmarket.chargeyar.data.OccupantType
+import ir.solosmarket.chargeyar.data.occupantLabel
 import ir.solosmarket.chargeyar.data.PayMethod
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.UnitEntity
@@ -60,6 +62,8 @@ import ir.solosmarket.chargeyar.ui.JDateField
 import ir.solosmarket.chargeyar.ui.LabeledDropdown
 import ir.solosmarket.chargeyar.ui.LocalRial
 import ir.solosmarket.chargeyar.ui.MoneyField
+import ir.solosmarket.chargeyar.ui.ReceiptAttachRow
+import ir.solosmarket.chargeyar.ui.ReceiptPick
 import ir.solosmarket.chargeyar.ui.ScreenHeader
 import ir.solosmarket.chargeyar.ui.StatusChip
 import ir.solosmarket.chargeyar.ui.Success
@@ -125,12 +129,20 @@ fun UnitsScreen(vm: AppViewModel) {
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            (if (u.ownerName.isNotBlank()) u.ownerName + " | " else "") +
+                                            (if (u.occupantType == OccupantType.TENANT) "ساکن: " + u.occupantLabel() + " | " else
+                                                (if (u.ownerName.isNotBlank()) "مالک: " + u.ownerName + " | " else "")) +
                                                     "متراژ: " + Fmt.toFa(Fmt.num(u.area.toLong())) +
                                                     " | نفرات: " + Fmt.toFa(u.residents.toString()),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        if (u.occupantType == OccupantType.TENANT && u.ownerPhone.isNotBlank()) {
+                                            Text(
+                                                "تلفن مالک: " + Fmt.toFa(u.ownerPhone),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                     if (d > 0) {
                                         StatusChip("بدهکار: " + Fmt.money(d, rial), Danger)
@@ -139,6 +151,14 @@ fun UnitsScreen(vm: AppViewModel) {
                                     } else {
                                         StatusChip("تسویه", MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                }
+                                if (u.initialDebt > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "بدهی قبلی (مانده از قبل شروع ثبت در برنامه): " + Fmt.money(u.initialDebt, rial),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Danger
+                                    )
                                 }
                                 if (u.phone.isNotBlank() || u.parking > 0 || u.storage > 0) {
                                     Spacer(Modifier.height(4.dp))
@@ -196,7 +216,7 @@ fun UnitsScreen(vm: AppViewModel) {
             unit = paying!!,
             debt = debt[paying!!.id] ?: 0L,
             onDismiss = { paying = null },
-            onSave = { p, bank -> vm.savePayment(p, bank); paying = null }
+            onSave = { p, bank, pick -> vm.savePayment(p, bank, pick); paying = null }
         )
     }
     if (deleting != null) {
@@ -214,7 +234,7 @@ private fun PayDebtDialog(
     unit: UnitEntity,
     debt: Long,
     onDismiss: () -> Unit,
-    onSave: (Payment, Boolean) -> Unit
+    onSave: (Payment, Boolean, ReceiptPick) -> Unit
 ) {
     var amount by remember { mutableStateOf(if (debt > 0) debt.toString() else "") }
     var date by remember { mutableStateOf(Jalali.todayEpoch()) }
@@ -222,6 +242,7 @@ private fun PayDebtDialog(
     var receiptNo by remember { mutableStateOf("") }
     var bank by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
+    var pick by remember { mutableStateOf(ReceiptPick()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -250,6 +271,11 @@ private fun PayDebtDialog(
                 }
                 MoneyField("مبلغ پرداخت *", amount) { amount = it }
                 JDateField("تاریخ پرداخت", date) { date = it }
+                Text(
+                    "برای ثبت پرداخت ماه‌های گذشته، تاریخ را به روز مورد نظر تغییر دهید.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 LabeledDropdown(
                     "روش پرداخت",
                     payMethods.map { payMethodLabel(it) },
@@ -261,6 +287,7 @@ private fun PayDebtDialog(
                     label = { Text("شماره رسید پرداخت (در صورت وجود)") },
                     modifier = Modifier.fillMaxWidth()
                 )
+                ReceiptAttachRow(initialPath = null, pick = pick) { pick = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = bank, onCheckedChange = { bank = it })
                     Text(
@@ -290,7 +317,8 @@ private fun PayDebtDialog(
                             note = note.trim(),
                             createdAt = System.currentTimeMillis()
                         ),
-                        bank
+                        bank,
+                        pick
                     )
                 }
             ) { Text("ثبت پرداخت") }
@@ -303,12 +331,16 @@ private fun PayDebtDialog(
 private fun UnitDialog(initial: UnitEntity?, onDismiss: () -> Unit, onSave: (UnitEntity) -> Unit) {
     var number by remember { mutableStateOf(initial?.number ?: "") }
     var floor by remember { mutableStateOf(initial?.floor ?: "") }
+    var occType by remember { mutableStateOf(initial?.occupantType ?: OccupantType.OWNER) }
     var owner by remember { mutableStateOf(initial?.ownerName ?: "") }
+    var ownerPhone by remember { mutableStateOf(initial?.ownerPhone ?: "") }
+    var tenant by remember { mutableStateOf(initial?.tenantName ?: "") }
     var phone by remember { mutableStateOf(initial?.phone ?: "") }
     var area by remember { mutableStateOf(if (initial != null && initial.area > 0) trimNum(initial.area) else "") }
     var residents by remember { mutableStateOf(initial?.residents?.toString() ?: "1") }
     var parking by remember { mutableStateOf(if (initial != null && initial.parking > 0) initial.parking.toString() else "") }
     var storage by remember { mutableStateOf(if (initial != null && initial.storage > 0) initial.storage.toString() else "") }
+    var initDebt by remember { mutableStateOf(if (initial != null && initial.initialDebt > 0) initial.initialDebt.toString() else "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
 
     AlertDialog(
@@ -327,16 +359,45 @@ private fun UnitDialog(initial: UnitEntity?, onDismiss: () -> Unit, onSave: (Uni
                     value = floor, onValueChange = { floor = it },
                     label = { Text("طبقه") }, modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = owner, onValueChange = { owner = it },
-                    label = { Text("نام مالک / ساکن") }, modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = phone, onValueChange = { phone = it },
-                    label = { Text("تلفن") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                LabeledDropdown(
+                    "ساکن این واحد",
+                    listOf("مالک است", "مستأجر است"),
+                    if (occType == OccupantType.OWNER) 0 else 1,
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) { occType = if (it == 0) OccupantType.OWNER else OccupantType.TENANT }
+                if (occType == OccupantType.OWNER) {
+                    OutlinedTextField(
+                        value = owner, onValueChange = { owner = it },
+                        label = { Text("نام مالک") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = phone, onValueChange = { phone = it },
+                        label = { Text("تلفن مالک") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = tenant, onValueChange = { tenant = it },
+                        label = { Text("نام مستأجر") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = phone, onValueChange = { phone = it },
+                        label = { Text("تلفن مستأجر") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = owner, onValueChange = { owner = it },
+                        label = { Text("نام مالک ساختمان (واحد)") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = ownerPhone, onValueChange = { ownerPhone = it },
+                        label = { Text("تلفن مالک ساختمان") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 OutlinedTextField(
                     value = area, onValueChange = { area = it },
                     label = { Text("متراژ (متر مربع)") },
@@ -348,6 +409,17 @@ private fun UnitDialog(initial: UnitEntity?, onDismiss: () -> Unit, onSave: (Uni
                     label = { Text("تعداد نفرات ساکن") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = initDebt, onValueChange = { initDebt = it },
+                    label = { Text("بدهی قبلی واحد (مانده شارژ از قبل)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "این مبلغ به بدهی کل واحد اضافه می‌شود؛ برای وارد کردن مانده شارژ ماه‌های قبل از شروع کار با برنامه است.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = parking, onValueChange = { parking = it },
@@ -382,7 +454,11 @@ private fun UnitDialog(initial: UnitEntity?, onDismiss: () -> Unit, onSave: (Uni
                             residents = Fmt.parse(residents).toInt().coerceAtLeast(0),
                             parking = Fmt.parse(parking).toInt(),
                             storage = Fmt.parse(storage).toInt(),
-                            notes = notes.trim()
+                            notes = notes.trim(),
+                            occupantType = occType,
+                            tenantName = if (occType == OccupantType.TENANT) tenant.trim() else "",
+                            ownerPhone = if (occType == OccupantType.TENANT) ownerPhone.trim() else "",
+                            initialDebt = Fmt.parse(initDebt).coerceAtLeast(0)
                         )
                     )
                 }
