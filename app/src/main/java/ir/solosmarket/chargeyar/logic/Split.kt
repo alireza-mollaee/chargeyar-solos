@@ -158,7 +158,8 @@ object Split {
 
     /** debt > 0 → unit owes; debt < 0 → unit has credit.
      *  In fixed-charge mode (fixedOn=true) due accrues monthly per unit from the
-     *  fixed-charge history instead of being computed from periods. */
+     *  fixed-charge history instead of being computed from periods.
+     *  initialDebt (بدهی اولیه واحد / مانده از قبل) is always added to the due. */
     fun overallDebt(
         periods: List<ChargePeriod>,
         units: List<UnitEntity>,
@@ -174,7 +175,7 @@ object Split {
         if (fixedOn && fixedHistory.isNotEmpty()) {
             val start = fixedHistory.minOf { it.fromYm }
             val dueFixed = Fixed.accruedPerUnit(fixedHistory, start, Fixed.todayYm())
-            units.forEach { u -> out[u.id] = dueFixed - (paid[u.id] ?: 0L) }
+            units.forEach { u -> out[u.id] = dueFixed + u.initialDebt - (paid[u.id] ?: 0L) }
             return out
         }
         val due = HashMap<Long, Long>()
@@ -183,7 +184,7 @@ object Split {
                 due[l.unitId] = (due[l.unitId] ?: 0L) + l.total
             }
         }
-        units.forEach { u -> out[u.id] = (due[u.id] ?: 0L) - (paid[u.id] ?: 0L) }
+        units.forEach { u -> out[u.id] = (due[u.id] ?: 0L) + u.initialDebt - (paid[u.id] ?: 0L) }
         return out
     }
 }
