@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
+import ir.solosmarket.chargeyar.ui.ReceiptPick
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -104,11 +105,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateExpense(e: Expense, receiptUri: Uri?) = viewModelScope.launch {
+        val old = db.expenseDao().byId(e.id)
         var x = e
         if (receiptUri != null) {
             val rel = saveReceipt(receiptUri)
             if (rel != null) x = e.copy(receiptPath = rel)
         }
+        // پاک‌سازی فایل رسید قدیمی در صورت حذف یا تعویض تصویر
+        val oldRel = old?.receiptPath
+        if (oldRel != null && oldRel != x.receiptPath) deleteReceiptFile(oldRel)
         db.expenseDao().upsert(x)
         db.eventDao().deleteRef(EventType.BILL, x.id)
         db.eventDao().deleteRef(EventType.EXPENSE, x.id)
@@ -143,27 +148,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- payments ----------
-    /** Save payment; optionally register an inflow in the bank account; always logs a calendar event */
-    fun savePayment(p: Payment, toBank: Boolean = false) = viewModelScope.launch {
-        val id = db.payDao().upsert(p)
-        val unit = db.unitDao().listOnce().firstOrNull { it.id == p.unitId }
+    /** Save payment; optionally register an inflow in the bank account; always logs a calendar event.
+     *  [receipt] carries the picked receipt image (gallery uri / camera file / remove flag). */
+    fun savePayment(p: Payment, toBank: Boolean = false, receipt: ReceiptPick = ReceiptPick()) = viewModelScope.launch {
+        var x = p
+        if (receipt.remove) {
+            deleteReceiptFile(x.receiptPath)
+            x = x.copy(receiptPath = null)
+        }
+        if (receipt.cameraRel != null) {
+            if (x.receiptPath != null && x.receiptPath != receipt.cameraRel) deleteReceiptFile(x.receiptPath)
+            x = x.copy(receiptPath = receipt.cameraRel)
+        } else if (receipt.uri != null) {
+            val rel = saveReceipt(receipt.uri)
+            if (rel != null) {
+                if (x.receiptPath != null && x.receiptPath != rel) deleteReceiptFile(x.receiptPath)
+                x = x.copy(receiptPath = rel)
+            }
+        }
+        val id = db.payDao().upsert(x)
+        x = x.copy(id = id)
+        val unit = db.unitDao().listOnce().firstOrNull { it.id == x.unitId }
         val title = "پرداخت واحد " + (unit?.number ?: "؟")
         db.eventDao().deleteRef(EventType.PAYMENT, id)
         db.eventDao().upsert(
             CalendarEvent(
-                epochDay = p.epochDay, jDate = p.jDate,
-                type = EventType.PAYMENT, refId = id, unitId = p.unitId,
-                title = title, amount = p.amount, note = p.note,
-                createdAt = p.createdAt.ifZeroNow()
+                epochDay = x.epochDay, jDate = x.jDate,
+                type = EventType.PAYMENT, refId = id, unitId = x.unitId,
+                title = title, amount = x.amount, note = x.note,
+                createdAt = x.createdAt.ifZeroNow()
             )
         )
         if (toBank) {
             db.bankDao().deleteTxRef(BankTxSource.PAYMENT, id)
             db.bankDao().insertTx(
                 BankTx(
-                    epochDay = p.epochDay, jDate = p.jDate,
+                    epochDay = x.epochDay, jDate = x.jDate,
                     kind = BankTxKind.DEPOSIT, source = BankTxSource.PAYMENT, refId = id,
-                    title = title, amount = p.amount, note = p.note,
+                    title = title, amount = x.amount, note = x.note,
                     createdAt = System.currentTimeMillis()
                 )
             )
@@ -172,10 +194,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deletePayment(id: Long) = viewModelScope.launch {
-        db.payDao().delete(id)
-        db.eventDao().deleteRef(EventType.PAYMENT, id)
-        db.bankDao().deleteTxRef(BankTxSource.PAYMENT, id)
+    fun deletePayment(p: Payment) = viewModelScope.launch {
+        db.payDao().delete(p.id)
+        db.eventDao().deleteRef(EventType.PAYMENT, p.id)
+        db.bankDao().deleteTxRef(BankTxSource.PAYMENT, p.id)
+        deleteReceiptFile(p.receiptPath)
     }
 
     // ---------- other income ----------
@@ -249,6 +272,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** Delete a receipt file stored under filesDir ("receipts/...") */
+    fun deleteReceiptFile(rel: String?) {
+        if (rel.isNullOrBlank()) return
+        try {
+            val f = File(getApplication<Application>().filesDir, rel)
+            if (f.exists()) f.delete()
+        } catch (e: Exception) {
         }
     }
 
