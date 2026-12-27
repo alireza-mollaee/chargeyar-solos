@@ -16,6 +16,7 @@ import ir.solosmarket.chargeyar.data.ExpenseCategory
 import ir.solosmarket.chargeyar.data.FixedCharge
 import ir.solosmarket.chargeyar.data.InsurancePolicy
 import ir.solosmarket.chargeyar.data.OtherIncome
+import ir.solosmarket.chargeyar.data.OccupantType
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.PayMethod
 import ir.solosmarket.chargeyar.data.Settings
@@ -163,13 +164,20 @@ object Backup {
         .put("owner", u.ownerName).put("phone", u.phone).put("area", u.area)
         .put("residents", u.residents).put("parking", u.parking)
         .put("storage", u.storage).put("notes", u.notes)
+        .put("occupantType", u.occupantType.name)
+        .put("tenantName", u.tenantName).put("ownerPhone", u.ownerPhone)
+        .put("initialDebt", u.initialDebt)
 
     private fun unitFrom(o: JSONObject) = UnitEntity(
         id = o.optLong("id", 0), number = o.optString("number", ""),
         floor = o.optString("floor", ""), ownerName = o.optString("owner", ""),
         phone = o.optString("phone", ""), area = o.optDouble("area", 0.0),
         residents = o.optInt("residents", 1), parking = o.optInt("parking", 0),
-        storage = o.optInt("storage", 0), notes = o.optString("notes", "")
+        storage = o.optInt("storage", 0), notes = o.optString("notes", ""),
+        occupantType = safeEnum(o.optString("occupantType", "OWNER"), OccupantType.OWNER),
+        tenantName = o.optString("tenantName", ""),
+        ownerPhone = o.optString("ownerPhone", ""),
+        initialDebt = o.optLong("initialDebt", 0)
     )
 
     private fun catJson(c: ExpenseCategory) = JSONObject()
@@ -208,6 +216,7 @@ object Backup {
         .put("id", p.id).put("unitId", p.unitId).put("amount", p.amount)
         .put("epoch", p.epochDay).put("jDate", p.jDate).put("method", p.method.name)
         .put("receiptNo", p.receiptNo ?: "")
+        .put("receipt", p.receiptPath ?: "")
         .put("note", p.note).put("createdAt", p.createdAt)
 
     private fun payFrom(o: JSONObject) = Payment(
@@ -216,7 +225,8 @@ object Backup {
         jDate = o.optString("jDate", ""),
         method = safeEnum(o.optString("method", "CASH"), PayMethod.CASH),
         receiptNo = o.optString("receiptNo", ""),
-        note = o.optString("note", ""), createdAt = o.optLong("createdAt", 0)
+        note = o.optString("note", ""), createdAt = o.optLong("createdAt", 0),
+        receiptPath = if (o.optString("receipt").isBlank()) null else o.optString("receipt")
     )
 
     private fun incJson(i: OtherIncome) = JSONObject()
