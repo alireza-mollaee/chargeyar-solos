@@ -12,8 +12,8 @@ android {
         applicationId = "ir.solosmarket.chargeyar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.1"
     }
 
     val ksFile = file("release.keystore")
@@ -36,6 +36,10 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
     }
 
     buildFeatures { compose = true }

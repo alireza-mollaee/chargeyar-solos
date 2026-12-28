@@ -26,6 +26,9 @@ enum class BankTxKind { DEPOSIT, WITHDRAW }
 enum class BankTxSource { MANUAL, PAYMENT, EXPENSE, INCOME }
 enum class EventType { PAYMENT, BILL, EXPENSE, REPAIR, INSTALLMENT, NOTE, OTHER }
 
+/** الگوی تکرار هزینه: یک‌بار یا دائمی (ماهانه خودکار) */
+enum class Recurrence { ONCE, PERMANENT }
+
 /** رابطه ساکن با واحد: مالک یا مستأجر */
 enum class OccupantType { OWNER, TENANT }
 
@@ -88,7 +91,9 @@ data class Expense(
     val methodOverride: SplitMethod? = null,
     val receiptPath: String? = null,
     @ColumnInfo(defaultValue = "") val receiptNo: String = "",
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    @ColumnInfo(defaultValue = "ONCE") val recurrence: Recurrence = Recurrence.ONCE,
+    @ColumnInfo(defaultValue = "0") val refTemplateId: Long = 0
 )
 
 @Entity(tableName = "payments")
@@ -150,7 +155,8 @@ data class Settings(
     val startBalance: Long = 0,
     val remindOn: Boolean = true,
     val remindDay: Int = 1,
-    @ColumnInfo(defaultValue = "0") val fixedChargeOn: Boolean = false
+    @ColumnInfo(defaultValue = "0") val fixedChargeOn: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val autoChargeOn: Boolean = true
 )
 
 @Entity(tableName = "bank_account")
@@ -200,6 +206,26 @@ data class FixedCharge(
     val fromYm: Int,
     val amount: Long,
     val note: String = "",
+    val createdAt: Long = 0
+)
+
+/** هزینه‌های اساسی (خواسته ⑥) — هزینه‌های پایه ساختمان خارج از شارژ و قبض واحدها؛ فقط صندوق را کم می‌کنند */
+@Entity(tableName = "basic_expenses")
+data class BasicExpense(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val amount: Long,
+    val epochDay: Long,
+    val jDate: String,
+    val recurrence: Recurrence = Recurrence.ONCE,
+    val refTemplateId: Long = 0,
+    val receiptNo: String = "",
+    val note: String = "",
+    val receiptPath: String? = null,
+    val paid: Boolean = false,
+    val paidEpoch: Long = 0,
+    val paidJ: String = "",
+    val fishNo: String = "",
     val createdAt: Long = 0
 )
 
@@ -447,13 +473,32 @@ interface FixedDao {
     suspend fun deleteAll()
 }
 
+@Dao
+interface BasicDao {
+    @Query("SELECT * FROM basic_expenses ORDER BY epochDay DESC, id DESC")
+    fun all(): Flow<List<BasicExpense>>
+
+    @Query("SELECT * FROM basic_expenses ORDER BY epochDay DESC, id DESC")
+    suspend fun listAll(): List<BasicExpense>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(b: BasicExpense): Long
+
+    @Query("DELETE FROM basic_expenses WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM basic_expenses")
+    suspend fun deleteAll()
+}
+
 @Database(
     entities = [
         UnitEntity::class, ExpenseCategory::class, Expense::class, Payment::class,
         OtherIncome::class, ChargePeriod::class, InsurancePolicy::class, Settings::class,
-        BankAccount::class, BankTx::class, CalendarEvent::class, FixedCharge::class
+        BankAccount::class, BankTx::class, CalendarEvent::class, FixedCharge::class,
+        BasicExpense::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -468,6 +513,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bankDao(): BankDao
     abstract fun eventDao(): EventDao
     abstract fun fixedDao(): FixedDao
+    abstract fun basicDao(): BasicDao
 
     companion object {
         @Volatile
@@ -481,6 +527,18 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE units ADD COLUMN tenantName TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE units ADD COLUMN ownerPhone TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE units ADD COLUMN initialDebt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v3 -> v4: basic expenses module, expense recurrence, automatic charge toggle */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'ONCE'")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN refTemplateId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE settings ADD COLUMN autoChargeOn INTEGER NOT NULL DEFAULT 1")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `basic_expenses` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `amount` INTEGER NOT NULL, `epochDay` INTEGER NOT NULL, `jDate` TEXT NOT NULL, `recurrence` TEXT NOT NULL, `refTemplateId` INTEGER NOT NULL, `receiptNo` TEXT NOT NULL, `note` TEXT NOT NULL, `receiptPath` TEXT, `paid` INTEGER NOT NULL, `paidEpoch` INTEGER NOT NULL, `paidJ` TEXT NOT NULL, `fishNo` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                )
             }
         }
 
@@ -499,7 +557,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(ctx: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "chargeyar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration()
                 .build().also { inst = it }
         }
