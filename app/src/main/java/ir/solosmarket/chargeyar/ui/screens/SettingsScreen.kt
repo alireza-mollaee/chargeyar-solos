@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -67,6 +68,7 @@ fun SettingsScreen(vm: AppViewModel) {
     // ---- charge mode (fixed / variable) ----
     val fixedHist by vm.fixedList.collectAsState()
     var modeIdx by remember(s.id) { mutableStateOf(if (s.fixedChargeOn) 1 else 0) }
+    var autoCharge by remember(s.id) { mutableStateOf(s.autoChargeOn) }
     var fixedAmount by remember(s.id) { mutableStateOf("") }
     var fixedY by remember(s.id) { mutableStateOf(Fixed.todayYm() / 100) }
     var fixedM by remember(s.id) { mutableStateOf(Fixed.todayYm() % 100) }
@@ -182,6 +184,18 @@ fun SettingsScreen(vm: AppViewModel) {
                 modeIdx,
                 modifier = Modifier.fillMaxWidth()
             ) { modeIdx = it }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = autoCharge, onCheckedChange = { autoCharge = it })
+                Column(Modifier.weight(1f)) {
+                    Text("ساخت خودکار دوره ماهانه شارژ", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "اگر روشن باشد، دوره شارژ ماه جاری به‌صورت خودکار ساخته می‌شود تا هیچ ماهی از قلم نیفتد.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             if (modeIdx == 1) {
                 Spacer(Modifier.height(8.dp))
                 MoneyField("مبلغ شارژ ثابت ماهانه هر واحد", fixedAmount) { fixedAmount = it }
@@ -334,7 +348,8 @@ fun SettingsScreen(vm: AppViewModel) {
                         startBalance = Fmt.parse(startBalance),
                         remindOn = remindOn,
                         remindDay = remindDay,
-                        fixedChargeOn = modeIdx == 1
+                        fixedChargeOn = modeIdx == 1,
+                        autoChargeOn = autoCharge
                     )
                 )
                 Toast.makeText(ctx, "تنظیمات ذخیره شد", Toast.LENGTH_SHORT).show()
