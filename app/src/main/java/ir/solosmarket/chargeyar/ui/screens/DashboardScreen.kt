@@ -55,13 +55,14 @@ fun DashboardScreen(vm: AppViewModel, nav: NavController) {
     val bankAcc by vm.bankAccount.collectAsState()
     val bankTxs by vm.bankTxs.collectAsState()
     val fixedHist by vm.fixedList.collectAsState()
+    val basics by vm.basics.collectAsState()
     val rial = LocalRial.current
 
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val today = remember { Jalali.todayEpoch() }
     val expList = exps.map { it.e }
 
-    val fund = Calc.fundBalance(settings?.startBalance ?: 0, pays, incomes, expList)
+    val fund = Calc.fundBalance(settings?.startBalance ?: 0, pays, incomes, expList, basics)
     val mRange = remember(today) { Jalali.monthRange(today) }
     val monthIncome = pays.filter { it.epochDay >= mRange.first && it.epochDay < mRange.second }.sumOf { it.amount } +
             incomes.filter { it.epochDay >= mRange.first && it.epochDay < mRange.second }.sumOf { it.amount }
