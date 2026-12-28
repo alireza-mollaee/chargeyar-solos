@@ -2,6 +2,7 @@ package ir.solosmarket.chargeyar.print
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.print.PrintAttributes
@@ -54,16 +55,38 @@ object Receipts {
         }
     }
 
+    /** رمزگشایی تصویر با کاهش اندازه برای جلوگیری از کرش کمبود حافظه در عکس‌های بزرگ */
+    private fun decodeScaled(f: File): Bitmap? = try {
+        val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, b)
+        var sample = 1
+        var w = b.outWidth
+        var h = b.outHeight
+        while (w / 2 >= 2000 || h / 2 >= 2000) {
+            sample *= 2
+            w /= 2
+            h /= 2
+        }
+        val o = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(f.absolutePath, o)
+    } catch (t: Throwable) {
+        null
+    }
+
     fun print(ctx: Context, rel: String) {
         val f = file(ctx, rel)
         if (!f.exists()) return
         val ext = f.extension.lowercase()
         if (ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp" || ext == "bmp") {
-            val bmp = BitmapFactory.decodeFile(f.absolutePath)
+            val bmp = decodeScaled(f)
             if (bmp != null) {
-                PrintHelper(ctx).apply { scaleMode = PrintHelper.SCALE_MODE_FIT }
-                    .printBitmap("رسید هزینه - شارژیار سولوس", bmp)
-                return
+                try {
+                    PrintHelper(ctx).apply { scaleMode = PrintHelper.SCALE_MODE_FIT }
+                        .printBitmap("رسید هزینه - شارژیار سولوس", bmp)
+                    return
+                } catch (t: Throwable) {
+                    // در صورت خطای چاپ، تصویر با برنامه خارجی باز می‌شود
+                }
             }
         }
         open(ctx, rel)
