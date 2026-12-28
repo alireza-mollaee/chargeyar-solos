@@ -1,7 +1,9 @@
 package ir.solosmarket.chargeyar.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import android.widget.Toast
@@ -10,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,18 +23,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -42,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,12 +68,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import ir.solosmarket.chargeyar.data.PayMethod
+import ir.solosmarket.chargeyar.data.PayPurpose
 import ir.solosmarket.chargeyar.data.SplitMethod
+import ir.solosmarket.chargeyar.util.Contacts
 import ir.solosmarket.chargeyar.util.Fmt
 import ir.solosmarket.chargeyar.util.Jalali
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object CatColors {
     val list = listOf(
@@ -88,6 +102,14 @@ fun methodLabel(m: SplitMethod): String = when (m) {
 }
 
 val payMethods = listOf(PayMethod.CASH, PayMethod.CARD, PayMethod.CHEQUE, PayMethod.OTHER)
+
+val payPurposes = listOf(
+    PayPurpose.CHARGE, PayPurpose.BILLS, PayPurpose.BASIC, PayPurpose.CATEGORY
+)
+
+/** خلاصه هدف پرداخت برای نمایش: "شارژ، قبض‌ها" */
+fun purposeSummary(list: List<PayPurpose>): String =
+    list.joinToString("، ") { ir.solosmarket.chargeyar.data.payPurposeLabel(it) }
 
 fun payMethodLabel(m: PayMethod): String = when (m) {
     PayMethod.CASH -> "نقدی"
@@ -505,6 +527,164 @@ fun ReceiptAttachRow(
             )
             initialPath != null -> TextButton(onClick = { onChange(ReceiptPick(remove = true)) }) {
                 Text("حذف تصویر پیوست‌شده", color = Danger)
+            }
+        }
+    }
+}
+
+// ---------------- انتخاب شماره تلفن از دفترچه گوشی (خواسته ①) ----------------
+
+/** دکمه «دفترچه تلفن»: مدیریت دسترسی READ_CONTACTS و بازکردن انتخابگر مخاطبین؛
+ *  در حالت compact فقط آیکون نمایش داده می‌شود تا کنار فیلد تلفن در دیالوگ جا شود */
+@Composable
+fun ContactsPickerButton(modifier: Modifier = Modifier, compact: Boolean = false, onSelect: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) open = true
+        else Toast.makeText(
+            ctx,
+            "برای انتخاب شماره از دفترچه تلفن، مجوز دسترسی به مخاطبین را به برنامه بدهید",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    OutlinedButton(
+        onClick = {
+            val granted = ContextCompat.checkSelfPermission(
+                ctx, Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) open = true
+            else permission.launch(Manifest.permission.READ_CONTACTS)
+        },
+        contentPadding = if (compact)
+            androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+        else androidx.compose.foundation.layout.PaddingValues(),
+        modifier = modifier
+    ) {
+        Icon(Icons.Filled.People, contentDescription = "انتخاب از دفترچه تلفن")
+        if (!compact) {
+            Spacer(Modifier.size(6.dp))
+            Text("دفترچه تلفن", maxLines = 1)
+        }
+    }
+
+    if (open) {
+        ContactsPickerDialog(
+            onDismiss = { open = false },
+            onPick = {
+                open = false
+                onSelect(it)
+            }
+        )
+    }
+}
+
+/** انتخابگر مخاطبین با جستجو؛ روی هر مخاطب که زده شود شماره‌اش برگردانده می‌شود */
+@Composable
+private fun ContactsPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var contacts by remember { mutableStateOf<List<Contacts.Contact>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        contacts = withContext(Dispatchers.IO) { Contacts.load(ctx) }
+        loading = false
+    }
+
+    val filtered = if (query.isBlank()) contacts else contacts.filter {
+        it.name.contains(query, ignoreCase = true) || it.phone.contains(query)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("انتخاب از دفترچه تلفن") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("جستجوی نام یا شماره") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (loading) {
+                    Text(
+                        "در حال خواندن مخاطبین...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (filtered.isEmpty()) {
+                    Text(
+                        if (contacts.isEmpty()) "مخاطبی با شماره تلفن در گوشی یافت نشد"
+                        else "موردی مطابق جستجو پیدا نشد",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(Modifier.height(320.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(filtered, key = { it.phone + "|" + it.name }) { c ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPick(c.phone) }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                            ) {
+                                Text(c.name.ifBlank { "بدون نام" }, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    Fmt.toFa(c.phone),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("بستن") } }
+    )
+}
+
+// ---------------- انتخاب هدف پرداخت (خواسته ⑦) ----------------
+
+/** تیک‌های هدف پرداخت: شارژ ساختمان / قبض‌ها / هزینه‌های اساسی / هزینه‌های دسته‌بندی */
+@Composable
+fun PayPurposeSelector(
+    selected: Set<PayPurpose>,
+    modifier: Modifier = Modifier,
+    onChange: (Set<PayPurpose>) -> Unit
+) {
+    Column(modifier.fillMaxWidth()) {
+        Text(
+            "این پرداخت برای جمع کردن چه چیزی بوده؟ (می‌توان چند مورد را زد)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(4.dp))
+        payPurposes.chunked(2).forEach { rowItems ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                rowItems.forEach { p ->
+                    val checked = p in selected
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { on ->
+                                onChange(
+                                    if (on) selected + p else (selected - p).let { s ->
+                                        if (s.isEmpty()) setOf(PayPurpose.CHARGE) else s
+                                    }
+                                )
+                            }
+                        )
+                        Text(ir.solosmarket.chargeyar.data.payPurposeLabel(p), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
