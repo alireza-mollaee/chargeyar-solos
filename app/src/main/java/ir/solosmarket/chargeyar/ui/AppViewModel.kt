@@ -2,8 +2,11 @@ package ir.solosmarket.chargeyar.ui
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -16,6 +19,7 @@ import ir.solosmarket.chargeyar.data.BankAccount
 import ir.solosmarket.chargeyar.data.BankTx
 import ir.solosmarket.chargeyar.data.BankTxKind
 import ir.solosmarket.chargeyar.data.BankTxSource
+import ir.solosmarket.chargeyar.data.BasicExpense
 import ir.solosmarket.chargeyar.data.BuiltinCats
 import ir.solosmarket.chargeyar.data.CalendarEvent
 import ir.solosmarket.chargeyar.data.ChargePeriod
@@ -28,6 +32,8 @@ import ir.solosmarket.chargeyar.data.OtherIncome
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.Settings
 import ir.solosmarket.chargeyar.data.UnitEntity
+import ir.solosmarket.chargeyar.logic.Automation
+import ir.solosmarket.chargeyar.remind.AutomationWorker
 import ir.solosmarket.chargeyar.remind.ReminderWorker
 import ir.solosmarket.chargeyar.util.Jalali
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +61,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val bankTxs = db.bankDao().allTxs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val events = db.eventDao().all().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val fixedList = db.fixedDao().all().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val basics = db.basicDao().all().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         viewModelScope.launch {
@@ -62,7 +69,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (db.settingsDao().getOnce() == null) db.settingsDao().upsert(Settings(id = 1))
             if (db.insDao().getOnce() == null) db.insDao().upsert(InsurancePolicy(id = 1))
             if (db.bankDao().getOnce() == null) db.bankDao().upsert(BankAccount(id = 1))
+            // خودکارسازی: دوره‌های جاافتاده و رخداد ماهانه هزینه‌های دائمی
+            runCatching { Automation.run(db) }
             scheduleReminder()
+            scheduleAutomation()
         }
     }
 
@@ -228,6 +238,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteFixedCharge(id: Long) = viewModelScope.launch { db.fixedDao().delete(id) }
 
+    // ---------- basic expenses ----------
+    fun saveBasic(b: BasicExpense, receiptUri: Uri?) = viewModelScope.launch {
+        val id = db.basicDao().upsert(b)
+        if (receiptUri != null) {
+            val rel = saveReceipt(receiptUri)
+            if (rel != null) db.basicDao().upsert(b.copy(id = id, receiptPath = rel))
+        }
+    }
+
+    fun updateBasic(b: BasicExpense, receiptUri: Uri?) = viewModelScope.launch {
+        val old = db.basicDao().listAll().firstOrNull { it.id == b.id }
+        var x = b
+        if (receiptUri != null) {
+            val rel = saveReceipt(receiptUri)
+            if (rel != null) x = b.copy(receiptPath = rel)
+        }
+        val oldRel = old?.receiptPath
+        if (oldRel != null && oldRel != x.receiptPath) deleteReceiptFile(oldRel)
+        db.basicDao().upsert(x)
+    }
+
+    fun markBasicPaid(b: BasicExpense, receiptUri: Uri?) = viewModelScope.launch {
+        var x = b
+        if (receiptUri != null) {
+            val rel = saveReceipt(receiptUri)
+            if (rel != null) {
+                if (x.receiptPath != null && x.receiptPath != rel) deleteReceiptFile(x.receiptPath)
+                x = x.copy(receiptPath = rel)
+            }
+        }
+        db.basicDao().upsert(x)
+    }
+
+    fun unmarkBasicPaid(b: BasicExpense) = viewModelScope.launch {
+        db.basicDao().upsert(b.copy(paid = false, paidEpoch = 0, paidJ = ""))
+    }
+
+    fun deleteBasic(b: BasicExpense) = viewModelScope.launch {
+        db.basicDao().delete(b.id)
+        deleteReceiptFile(b.receiptPath)
+    }
+
     // ---------- settings / insurance ----------
     fun saveSettings(s: Settings) = viewModelScope.launch {
         db.settingsDao().upsert(s)
@@ -247,31 +299,101 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         db.eventDao().deleteAll()
         db.bankDao().deleteAllTxs()
         db.fixedDao().deleteAll()
+        db.basicDao().deleteAll()
         db.bankDao().upsert(BankAccount(id = 1))
         db.settingsDao().upsert(Settings(id = 1))
         db.insDao().upsert(InsurancePolicy(id = 1))
     }
 
     // ---------- receipts ----------
+    /**
+     * ذخیره تصویر رسید انتخاب‌شده از گالری در حافظه برنامه.
+     * تصاویر بزرگ برای جلوگیری از کرش کمبود حافظه (هنگام مشاهده/چاپ) به حداکثر ۱۶۰۰ پیکسل کاهش داده می‌شوند.
+     */
     suspend fun saveReceipt(uri: Uri): String? = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
+        val dir = File(ctx.filesDir, "receipts")
+        if (!dir.exists()) dir.mkdirs()
+        val f = File(dir, System.currentTimeMillis().toString() + "_r.jpg")
         try {
-            val ctx = getApplication<Application>()
-            val dir = File(ctx.filesDir, "receipts")
-            if (!dir.exists()) dir.mkdirs()
-            var name = queryName(ctx, uri) ?: "receipt"
-            name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").takeLast(60)
-            val f = File(dir, System.currentTimeMillis().toString() + "_" + name)
-            val input = ctx.contentResolver.openInputStream(uri)
-            if (input == null) {
+            val saved = saveDownscaled(ctx, uri, f)
+            if (saved && f.exists() && f.length() > 0L) "receipts/" + f.name
+            else {
+                f.delete()
                 null
-            } else {
-                input.use { ins ->
-                    f.outputStream().use { outs -> ins.copyTo(outs) }
-                }
-                "receipts/" + f.name
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            try { f.delete() } catch (e: Exception) { }
             null
+        }
+    }
+
+    /** کاهش اندازه تصویر و ذخیره به‌صورت JPEG؛ در صورت عدم پشتیبانی، کپی خام فایل */
+    private fun saveDownscaled(ctx: Context, uri: Uri, f: File): Boolean {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val okBounds = try {
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            true
+        } catch (t: Throwable) {
+            false
+        }
+        if (okBounds && bounds.outWidth > 0 && bounds.outHeight > 0) {
+            val maxDim = 1600
+            var sample = 1
+            var w = bounds.outWidth
+            var h = bounds.outHeight
+            while (w / 2 >= maxDim || h / 2 >= maxDim) {
+                sample *= 2
+                w /= 2
+                h /= 2
+            }
+            try {
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = ctx.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+                if (bmp != null) {
+                    val rotated = applyExifRotation(ctx, uri, bmp)
+                    f.outputStream().use { out -> rotated.compress(Bitmap.CompressFormat.JPEG, 85, out) }
+                    if (rotated !== bmp) bmp.recycle()
+                    return true
+                }
+            } catch (t: Throwable) {
+                // در ادامه کپی خام انجام می‌شود
+            }
+        }
+        // کپی خام: برای فایل‌های غیرتصویری یا شکست رمزگشایی
+        return try {
+            ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                f.outputStream().use { outs -> ins.copyTo(outs) }
+            } != null
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /** اصلاح جهت تصویر بر اساس اطلاعات EXIF گالری */
+    private fun applyExifRotation(ctx: Context, uri: Uri, bmp: Bitmap): Bitmap {
+        return try {
+            val orientation = ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                ExifInterface(ins).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+            val degrees = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (degrees == 0f) bmp
+            else {
+                val m = Matrix()
+                m.postRotate(degrees)
+                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+        } catch (t: Throwable) {
+            bmp
         }
     }
 
@@ -285,10 +407,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun queryName(ctx: Context, uri: Uri): String? =
-        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
 
     // ---------- backup ----------
     fun exportBackup(uri: Uri, onDone: (Boolean) -> Unit) = viewModelScope.launch {
@@ -315,6 +433,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .setInputData(workDataOf("day" to s.remindDay))
                 .build()
             wm.enqueueUniquePeriodicWork("charge_reminder", ExistingPeriodicWorkPolicy.UPDATE, req)
+        }
+    }
+
+    /** اجرای روزانه موتور خودکارسازی (ساخت دوره شارژ ماه جاری و رخداد هزینه‌های دائمی) */
+    private fun scheduleAutomation() {
+        try {
+            val ctx = getApplication<Application>()
+            val wm = WorkManager.getInstance(ctx)
+            val req = PeriodicWorkRequestBuilder<AutomationWorker>(24, TimeUnit.HOURS).build()
+            wm.enqueueUniquePeriodicWork("charge_automation", ExistingPeriodicWorkPolicy.KEEP, req)
+        } catch (e: Exception) {
         }
     }
 
