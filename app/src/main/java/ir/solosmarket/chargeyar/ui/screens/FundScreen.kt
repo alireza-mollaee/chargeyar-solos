@@ -64,6 +64,7 @@ fun FundScreen(vm: AppViewModel) {
     val exps by vm.expenses.collectAsState()
     val settings by vm.settings.collectAsState()
     val cats by vm.cats.collectAsState()
+    val basics by vm.basics.collectAsState()
     val rial = LocalRial.current
 
     var showIncome by remember { mutableStateOf(false) }
@@ -71,7 +72,7 @@ fun FundScreen(vm: AppViewModel) {
     var deleting by remember { mutableStateOf<OtherIncome?>(null) }
 
     val expList = exps.map { it.e }
-    val fund = Calc.fundBalance(settings?.startBalance ?: 0, pays, incomes, expList)
+    val fund = Calc.fundBalance(settings?.startBalance ?: 0, pays, incomes, expList, basics)
     val unitMap = units.associate { it.id to it.number }
 
     val rows = remember(pays, incomes, expList, unitMap) {

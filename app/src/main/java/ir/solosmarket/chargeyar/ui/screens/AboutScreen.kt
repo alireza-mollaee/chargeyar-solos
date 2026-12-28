@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OpenInNew
@@ -52,6 +53,7 @@ fun MoreScreen(nav: NavController) {
         Triple("bank", "حساب بانکی", Icons.Filled.AccountBalance) to "مشخصات حساب و گردش واریز و برداشت",
         Triple("payments", "پرداخت‌ها", Icons.Filled.Savings) to "ثبت و ویرایش پرداخت هر واحد",
         Triple("fund", "صندوق", Icons.Filled.Savings) to "موجودی و تراکنش‌های صندوق",
+        Triple("basics", "هزینه‌های اساسی", Icons.Filled.Handyman) to "هزینه‌های پایه ساختمان خارج از شارژ واحدها، با وضعیت پرداخت و فیش",
         Triple("categories", "دسته‌بندی هزینه‌ها", Icons.Filled.Category) to "دسته‌های پیش‌فرض و دسته دلخواه",
         Triple("insurance", "بیمه", Icons.Filled.Security) to "مشخصات بیمه‌نامه و هزینه‌های بیمه",
         Triple("reports", "گزارش‌ها و چاپ", Icons.Filled.Print) to "صورت‌حساب واحد، خلاصه دوره و گزارش کامل",
@@ -119,7 +121,7 @@ fun AboutScreen(vm: AppViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                "نسخه " + Fmt.toFa("1.1.0"),
+                "نسخه " + Fmt.toFa("1.3.1"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -138,15 +140,17 @@ fun AboutScreen(vm: AppViewModel) {
                 listOf(
                     "قفل برنامه با گذرواژه یا اثر انگشت و چهره",
                     "حالت شارژ ثابت ماهانه یا متغیر بر اساس هزینه‌ها",
+                    "ساخت خودکار دوره شارژ ماهانه و هزینه‌های دائمی",
+                    "هزینه‌های اساسی ساختمان با فیش و تصویر پرداخت",
                     "حساب بانکی ساختمان با گردش کامل واریز/برداشت",
                     "تقویم وقایع: پرداخت، قبض، تعمیر و اقساط هر روز",
                     "دکمهٔ پرداخت سریع برای هر واحد در صفحهٔ واحدها",
                     "شمارهٔ رسید پرداخت و شمارهٔ قبض در همهٔ اسناد",
                     "محاسبه شارژ به روش نفراتی، واحدی، متراژی و ترکیبی",
                     "دسته‌بندی کامل هزینه‌ها با امکان افزودن دسته دلخواه",
-                    "پیوست و چاپ رسید هزینه‌ها",
+                    "پیوست و چاپ رسید هزینه‌ها و پرداخت‌ها",
                     "صندوق با موجودی لحظه‌ای و تراکنش‌ها",
-                    "گزارش بدهی/بستانکاری هر واحد و چاپ آن",
+                    "گزارش بدهی/بستانکاری هر واحد با تفکیک شفاف و چاپ آن",
                     "داشبورد مدیر با نمودار ۶ ماه اخیر",
                     "یادآوری ماهانه پرداخت و پشتیبان‌گیری فایل",
                     "تقویم شمسی و واحد پول " + if (rial) "ریال" else "تومان"
