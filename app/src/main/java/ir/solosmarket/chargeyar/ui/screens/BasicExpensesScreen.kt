@@ -1,5 +1,6 @@
 package ir.solosmarket.chargeyar.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +76,7 @@ fun BasicExpensesScreen(vm: AppViewModel) {
     val exps by vm.expenses.collectAsState()
     val settings by vm.settings.collectAsState()
     val rial = LocalRial.current
+    val ctx = LocalContext.current
 
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<BasicExpense?>(null) }
