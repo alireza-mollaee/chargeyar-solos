@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import ir.solosmarket.chargeyar.data.Expense
 import ir.solosmarket.chargeyar.data.ExpenseCategory
 import ir.solosmarket.chargeyar.data.ExpenseWithCategory
+import ir.solosmarket.chargeyar.data.Recurrence
 import ir.solosmarket.chargeyar.data.SplitMethod
 import ir.solosmarket.chargeyar.print.Receipts
 import ir.solosmarket.chargeyar.ui.AppViewModel
@@ -63,6 +64,8 @@ import ir.solosmarket.chargeyar.ui.LocalRial
 import ir.solosmarket.chargeyar.ui.MoneyField
 import ir.solosmarket.chargeyar.ui.ReceiptAttachRow
 import ir.solosmarket.chargeyar.ui.ReceiptPick
+import ir.solosmarket.chargeyar.ui.recurrenceLabel
+import ir.solosmarket.chargeyar.ui.recurrences
 import ir.solosmarket.chargeyar.ui.methodLabel
 import ir.solosmarket.chargeyar.ui.splitMethods
 import ir.solosmarket.chargeyar.util.Fmt
@@ -132,6 +135,7 @@ fun ExpensesScreen(vm: AppViewModel) {
                                         )
                                         Text(
                                             (wc.c?.name ?: "دسته حذف‌شده") + " | " + Fmt.toFa(e.jDate) +
+                                                    (if (e.recurrence == Recurrence.PERMANENT) " | دائمی" else "") +
                                                     (if (e.receiptNo.isNotBlank()) " | قبض/رسید: " + Fmt.toFa(e.receiptNo) else "") +
                                                     (if (e.description.isNotBlank()) " | " + e.description else ""),
                                             style = MaterialTheme.typography.bodySmall,
@@ -224,6 +228,9 @@ fun ExpenseDialog(
     val mo = initial?.e?.methodOverride
     var methodIdx by remember { mutableStateOf(if (mo == null) 0 else splitMethods.indexOf(mo) + 1) }
     var receiptNo by remember { mutableStateOf(initial?.e?.receiptNo ?: "") }
+    var recIdx by remember {
+        mutableStateOf(recurrences.indexOf(initial?.e?.recurrence ?: Recurrence.ONCE).coerceAtLeast(0))
+    }
     var bank by remember { mutableStateOf(false) }
     var desc by remember { mutableStateOf(initial?.e?.description ?: "") }
 
@@ -260,6 +267,19 @@ fun ExpenseDialog(
                     methodIdx,
                     modifier = Modifier.fillMaxWidth()
                 ) { methodIdx = it }
+                LabeledDropdown(
+                    "تکرار هزینه",
+                    recurrences.map { recurrenceLabel(it) },
+                    recIdx,
+                    modifier = Modifier.fillMaxWidth()
+                ) { recIdx = it }
+                if (recurrences[recIdx] == Recurrence.PERMANENT) {
+                    Text(
+                        "هزینه دائمی هر ماه به‌صورت خودکار در تقویم و دوره‌ها ثبت می‌شود تا وقتی آن را تغییر دهید.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedTextField(
                     value = desc, onValueChange = { desc = it },
                     label = { Text("توضیحات") }, modifier = Modifier.fillMaxWidth()
@@ -293,7 +313,9 @@ fun ExpenseDialog(
                             receiptPath = if (pick.remove) null
                                 else pick.cameraRel ?: initial?.e?.receiptPath,
                             receiptNo = receiptNo.trim(),
-                            createdAt = initial?.e?.createdAt ?: System.currentTimeMillis()
+                            createdAt = initial?.e?.createdAt ?: System.currentTimeMillis(),
+                            recurrence = recurrences[recIdx],
+                            refTemplateId = initial?.e?.refTemplateId ?: 0L
                         ),
                         pick.uri,
                         bank
