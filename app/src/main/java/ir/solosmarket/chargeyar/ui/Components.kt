@@ -1,8 +1,13 @@
 package ir.solosmarket.chargeyar.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +94,13 @@ fun payMethodLabel(m: PayMethod): String = when (m) {
     PayMethod.CARD -> "کارت به کارت"
     PayMethod.CHEQUE -> "چک"
     PayMethod.OTHER -> "سایر"
+}
+
+val recurrences = listOf(ir.solosmarket.chargeyar.data.Recurrence.ONCE, ir.solosmarket.chargeyar.data.Recurrence.PERMANENT)
+
+fun recurrenceLabel(r: ir.solosmarket.chargeyar.data.Recurrence): String = when (r) {
+    ir.solosmarket.chargeyar.data.Recurrence.ONCE -> "یک‌بار"
+    ir.solosmarket.chargeyar.data.Recurrence.PERMANENT -> "دائمی"
 }
 
 @Composable
@@ -404,11 +416,24 @@ fun ReceiptAttachRow(
     onChange: (ReceiptPick) -> Unit
 ) {
     val ctx = LocalContext.current
-    var pendingRel by remember { mutableStateOf<String?>(null) }
+    // مسیر فایل عکس در انتظار؛ با rememberSaveable تا هنگام باز بودن دوربین و چرخش صفحه از بین نرود
+    var pendingRel by rememberSaveable { mutableStateOf("") }
+
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val rel = pendingRel
-        if (ok && rel != null) onChange(ReceiptPick(cameraRel = rel))
-        pendingRel = null
+        pendingRel = ""
+        if (rel.isNotBlank()) {
+            // پایان دادن دسترسی موقت برنامه‌های دوربین به فایل خروجی
+            try {
+                val outUri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(ctx.filesDir, rel))
+                ctx.revokeUriPermission(
+                    outUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (e: Exception) {
+            }
+            if (ok) onChange(ReceiptPick(cameraRel = rel))
+        }
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onChange(ReceiptPick(uri = uri))
@@ -422,11 +447,25 @@ fun ReceiptAttachRow(
                         val dir = File(ctx.filesDir, "receipts")
                         if (!dir.exists()) dir.mkdirs()
                         val f = File(dir, "cam_" + System.currentTimeMillis() + ".jpg")
+                        val outUri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
+                        // دادن دسترسی خواندن/نوشتن به همه برنامه‌های دوربین؛ بدون این کار روی برخی دستگاه‌ها
+                        // دوربین باز نمی‌شود یا عکس ذخیره نمی‌شود و دکمه بی‌واکنش به نظر می‌رسد
+                        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        try {
+                            ctx.packageManager.queryIntentActivities(Intent(MediaStore.ACTION_IMAGE_CAPTURE), 0)
+                                .forEach { ai ->
+                                    try { ctx.grantUriPermission(ai.activityInfo.packageName, outUri, flags) } catch (e: Exception) { }
+                                }
+                        } catch (e: Exception) {
+                        }
                         pendingRel = "receipts/" + f.name
-                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
-                        camera.launch(uri)
+                        camera.launch(outUri)
+                    } catch (e: ActivityNotFoundException) {
+                        pendingRel = ""
+                        Toast.makeText(ctx, "برنامه دوربین روی این دستگاه یافت نشد", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
-                        pendingRel = null
+                        pendingRel = ""
+                        Toast.makeText(ctx, "شروع دوربین ناموفق بود", Toast.LENGTH_SHORT).show()
                     }
                 },
                 modifier = Modifier.weight(1f)
@@ -436,7 +475,15 @@ fun ReceiptAttachRow(
                 Text("عکس با دوربین")
             }
             OutlinedButton(
-                onClick = { gallery.launch("image/*") },
+                onClick = {
+                    try {
+                        gallery.launch("image/*")
+                    } catch (e: ActivityNotFoundException) {
+                        Toast.makeText(ctx, "برنامه گالری روی این دستگاه یافت نشد", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(ctx, "باز کردن گالری ناموفق بود", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
