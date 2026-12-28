@@ -5,7 +5,6 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
-import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -21,6 +20,12 @@ import kotlinx.coroutines.flow.Flow
 
 enum class SplitMethod { PERSON, UNIT, AREA, MIXED }
 enum class PayMethod { CASH, CARD, CHEQUE, OTHER }
+
+/** هدف پرداخت واحد — خواسته ⑦: مدیر مشخص می‌کند پول پرداختی برای چه چیزی جمع شده */
+enum class PayPurpose { CHARGE, BILLS, BASIC, CATEGORY }
+
+/** این دسته از چه کسی دریافت شود — خواسته ⑭ */
+enum class PayerType { OCCUPANT, OWNER, TENANT }
 enum class BaseType { NONE, PER_UNIT, PER_AREA, PER_PERSON }
 enum class BankTxKind { DEPOSIT, WITHDRAW }
 enum class BankTxSource { MANUAL, PAYMENT, EXPENSE, INCOME }
@@ -50,6 +55,26 @@ data class UnitEntity(
     @ColumnInfo(defaultValue = "0") val initialDebt: Long = 0
 )
 
+/** فیلد purpose به‌صورت CSV ذخیره می‌شود (مثلا "CHARGE,BILLS")؛ پرداخت‌های قدیمی بدون فیلد = شارژ */
+fun Payment.purposeList(): List<PayPurpose> {
+    val list = purpose.split(",")
+        .mapNotNull { s -> runCatching { PayPurpose.valueOf(s.trim()) }.getOrNull() }
+    return if (list.isEmpty()) listOf(PayPurpose.CHARGE) else list
+}
+
+fun payPurposeLabel(p: PayPurpose): String = when (p) {
+    PayPurpose.CHARGE -> "شارژ ساختمان"
+    PayPurpose.BILLS -> "قبض‌ها"
+    PayPurpose.BASIC -> "هزینه‌های اساسی"
+    PayPurpose.CATEGORY -> "هزینه‌های دسته‌بندی"
+}
+
+fun payerTypeLabel(p: PayerType): String = when (p) {
+    PayerType.OCCUPANT -> "ساکن واحد"
+    PayerType.OWNER -> "مالک"
+    PayerType.TENANT -> "مستأجر"
+}
+
 /** نام ساکن واحد (مستأجر در صورت اجاره، وگرنه مالک) */
 fun UnitEntity.residentName(): String =
     if (occupantType == OccupantType.TENANT) tenantName else ownerName
@@ -76,7 +101,8 @@ data class ExpenseCategory(
     val name: String,
     val colorIndex: Int = 0,
     val method: SplitMethod = SplitMethod.UNIT,
-    val builtin: Boolean = false
+    val builtin: Boolean = false,
+    @ColumnInfo(defaultValue = "OCCUPANT") val payer: PayerType = PayerType.OCCUPANT
 )
 
 @Entity(tableName = "expenses")
@@ -107,7 +133,8 @@ data class Payment(
     @ColumnInfo(defaultValue = "") val receiptNo: String = "",
     val note: String = "",
     val createdAt: Long = 0,
-    val receiptPath: String? = null
+    val receiptPath: String? = null,
+    @ColumnInfo(defaultValue = "") val purpose: String = ""
 )
 
 @Entity(tableName = "other_income")
@@ -498,7 +525,7 @@ interface BasicDao {
         BankAccount::class, BankTx::class, CalendarEvent::class, FixedCharge::class,
         BasicExpense::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -542,6 +569,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v4 -> v5: هدف پرداخت (purpose) در پرداخت‌ها + دریافت از مالک/مستأجر در دسته‌بندی‌ها */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE payments ADD COLUMN purpose TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE categories ADD COLUMN payer TEXT NOT NULL DEFAULT 'OCCUPANT'")
+            }
+        }
+
         /** v1 -> v2: keeps all existing user data, adds receipt numbers, bank, events, fixed charge */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -557,7 +592,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(ctx: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "chargeyar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration()
                 .build().also { inst = it }
         }
@@ -578,5 +613,6 @@ object BuiltinCats {
         ExpenseCategory(name = "بیمه", colorIndex = 9, method = SplitMethod.UNIT, builtin = true),
         ExpenseCategory(name = "عوارض شهرداری", colorIndex = 10, method = SplitMethod.AREA, builtin = true),
         ExpenseCategory(name = "متفرقه", colorIndex = 11, method = SplitMethod.UNIT, builtin = true)
+        // دسته‌های سیستمی به‌صورت پیش‌فرض از ساکن واحد دریافت می‌شوند (payer = OCCUPANT)
     )
 }
