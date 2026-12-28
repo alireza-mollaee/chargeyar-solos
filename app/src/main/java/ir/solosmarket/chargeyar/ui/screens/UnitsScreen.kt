@@ -88,10 +88,11 @@ fun UnitsScreen(vm: AppViewModel) {
     var deleting by remember { mutableStateOf<UnitEntity?>(null) }
     var paying by remember { mutableStateOf<UnitEntity?>(null) }
 
-    val debt = Split.overallDebt(
+    val debtDetail = Split.overallDebtDetailed(
         periods, units, exps.map { it.e }, cats, pays,
         settings?.fixedChargeOn ?: false, fixedHist
     )
+    val debt = debtDetail.mapValues { it.value.balance }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -102,6 +103,7 @@ fun UnitsScreen(vm: AppViewModel) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(units, key = { it.id }) { u ->
                         val d = debt[u.id] ?: 0L
+                        val dd = debtDetail[u.id]
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -150,6 +152,24 @@ fun UnitsScreen(vm: AppViewModel) {
                                         StatusChip("بستانکار: " + Fmt.money(-d, rial), Success)
                                     } else {
                                         StatusChip("تسویه", MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                // تفکیک شفاف بدهی: مدیر دقیقاً می‌بیند سهم، بدهی قبلی و پرداخت‌ها چه بوده است
+                                if (dd != null && (dd.due > 0 || dd.paid > 0 || dd.initial > 0)) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "سهم شارژ: " + Fmt.money(dd.due, rial) +
+                                                (if (dd.initial != 0L) " | بدهی قبلی: " + Fmt.money(dd.initial, rial) else "") +
+                                                " | پرداخت‌ها: " + Fmt.money(dd.paid, rial),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (settings?.fixedChargeOn == true && fixedHist.isNotEmpty()) {
+                                        Text(
+                                            "سهم شارژ از شروع شارژ ثابت تا امروز (شامل ماه جاری) محاسبه می‌شود.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                                 if (u.initialDebt > 0) {
