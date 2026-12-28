@@ -94,7 +94,8 @@ private fun UnitReport(vm: AppViewModel) {
             .firstOrNull()?.total ?: 0L
     }
     val selectedPeriod = if (periodIdx == 0) null else periods.getOrNull(periodIdx - 1)
-    val dueShown = if (selectedPeriod == null) dueAll
+    // بدهی قبلی واحد فقط در نمای «همه دوره‌ها» جمع می‌شود تا با وضعیت واحدها و چاپ صورت‌حساب هم‌خوان باشد
+    val dueShown = if (selectedPeriod == null) dueAll + u.initialDebt
     else Split.computePeriod(selectedPeriod, PeriodCfg.fromJson(selectedPeriod.configJson), listOf(u), expList, cats)
         .firstOrNull()?.total ?: 0L
     val paidShown = if (selectedPeriod == null) unitPays.sumOf { it.amount }
@@ -274,11 +275,12 @@ private fun FullReport(vm: AppViewModel) {
     val periods by vm.periods.collectAsState()
     val settings by vm.settings.collectAsState()
     val fixedHist by vm.fixedList.collectAsState()
+    val basics by vm.basics.collectAsState()
     val rial = LocalRial.current
     val ctx = LocalContext.current
 
     val expList = exps.map { it.e }
-    val fund = Calc.fundBalance(settings?.startBalance ?: 0, pays, incomes, expList)
+    val fund = Calc.fundBalance(settings?.startBalance ?: 0, pays, incomes, expList, basics)
     val mRange = remember { Jalali.monthRange(Jalali.todayEpoch()) }
     val monthIncome = pays.filter { it.epochDay >= mRange.first && it.epochDay < mRange.second }.sumOf { it.amount } +
             incomes.filter { it.epochDay >= mRange.first && it.epochDay < mRange.second }.sumOf { it.amount }
