@@ -51,17 +51,20 @@ import androidx.compose.ui.unit.dp
 import ir.solosmarket.chargeyar.data.OccupantType
 import ir.solosmarket.chargeyar.data.occupantLabel
 import ir.solosmarket.chargeyar.data.PayMethod
+import ir.solosmarket.chargeyar.data.PayPurpose
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.UnitEntity
 import ir.solosmarket.chargeyar.logic.Split
 import ir.solosmarket.chargeyar.ui.AppViewModel
 import ir.solosmarket.chargeyar.ui.ConfirmDialog
+import ir.solosmarket.chargeyar.ui.ContactsPickerButton
 import ir.solosmarket.chargeyar.ui.Danger
 import ir.solosmarket.chargeyar.ui.EmptyState
 import ir.solosmarket.chargeyar.ui.JDateField
 import ir.solosmarket.chargeyar.ui.LabeledDropdown
 import ir.solosmarket.chargeyar.ui.LocalRial
 import ir.solosmarket.chargeyar.ui.MoneyField
+import ir.solosmarket.chargeyar.ui.PayPurposeSelector
 import ir.solosmarket.chargeyar.ui.ReceiptAttachRow
 import ir.solosmarket.chargeyar.ui.ReceiptPick
 import ir.solosmarket.chargeyar.ui.ScreenHeader
@@ -260,6 +263,7 @@ private fun PayDebtDialog(
     var date by remember { mutableStateOf(Jalali.todayEpoch()) }
     var methodIdx by remember { mutableStateOf(0) }
     var receiptNo by remember { mutableStateOf("") }
+    var purposes by remember { mutableStateOf(setOf(PayPurpose.CHARGE)) }
     var bank by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var pick by remember { mutableStateOf(ReceiptPick()) }
@@ -302,6 +306,7 @@ private fun PayDebtDialog(
                     methodIdx,
                     modifier = Modifier.fillMaxWidth()
                 ) { methodIdx = it }
+                PayPurposeSelector(selected = purposes) { purposes = it }
                 OutlinedTextField(
                     value = receiptNo, onValueChange = { receiptNo = it },
                     label = { Text("شماره رسید پرداخت (در صورت وجود)") },
@@ -335,7 +340,8 @@ private fun PayDebtDialog(
                             method = payMethods[methodIdx],
                             receiptNo = receiptNo.trim(),
                             note = note.trim(),
-                            createdAt = System.currentTimeMillis()
+                            createdAt = System.currentTimeMillis(),
+                            purpose = purposes.joinToString(",") { it.name }
                         ),
                         bank,
                         pick
@@ -390,33 +396,42 @@ private fun UnitDialog(initial: UnitEntity?, onDismiss: () -> Unit, onSave: (Uni
                         value = owner, onValueChange = { owner = it },
                         label = { Text("نام مالک") }, modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = phone, onValueChange = { phone = it },
-                        label = { Text("تلفن مالک") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = phone, onValueChange = { phone = it },
+                            label = { Text("تلفن مالک") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.weight(1f)
+                        )
+                        ContactsPickerButton(compact = true) { phone = it }
+                    }
                 } else {
                     OutlinedTextField(
                         value = tenant, onValueChange = { tenant = it },
                         label = { Text("نام مستأجر") }, modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = phone, onValueChange = { phone = it },
-                        label = { Text("تلفن مستأجر") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = phone, onValueChange = { phone = it },
+                            label = { Text("تلفن مستأجر") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.weight(1f)
+                        )
+                        ContactsPickerButton(compact = true) { phone = it }
+                    }
                     OutlinedTextField(
                         value = owner, onValueChange = { owner = it },
                         label = { Text("نام مالک ساختمان (واحد)") }, modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = ownerPhone, onValueChange = { ownerPhone = it },
-                        label = { Text("تلفن مالک ساختمان") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = ownerPhone, onValueChange = { ownerPhone = it },
+                            label = { Text("تلفن مالک ساختمان") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.weight(1f)
+                        )
+                        ContactsPickerButton(compact = true) { ownerPhone = it }
+                    }
                 }
                 OutlinedTextField(
                     value = area, onValueChange = { area = it },

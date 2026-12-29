@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ir.solosmarket.chargeyar.data.Payment
 import ir.solosmarket.chargeyar.data.PayMethod
+import ir.solosmarket.chargeyar.data.PayPurpose
+import ir.solosmarket.chargeyar.data.purposeList
 import ir.solosmarket.chargeyar.print.Receipts
 import ir.solosmarket.chargeyar.ui.AppViewModel
 import ir.solosmarket.chargeyar.ui.ConfirmDialog
@@ -54,9 +56,12 @@ import ir.solosmarket.chargeyar.ui.JDateField
 import ir.solosmarket.chargeyar.ui.LabeledDropdown
 import ir.solosmarket.chargeyar.ui.LocalRial
 import ir.solosmarket.chargeyar.ui.MoneyField
+import ir.solosmarket.chargeyar.ui.PayPurposeSelector
 import ir.solosmarket.chargeyar.ui.ReceiptAttachRow
 import ir.solosmarket.chargeyar.ui.ReceiptPick
+import ir.solosmarket.chargeyar.ui.StatusChip
 import ir.solosmarket.chargeyar.ui.Success
+import ir.solosmarket.chargeyar.ui.purposeSummary
 import ir.solosmarket.chargeyar.ui.payMethodLabel
 import ir.solosmarket.chargeyar.ui.payMethods
 import ir.solosmarket.chargeyar.util.Fmt
@@ -130,6 +135,21 @@ fun PaymentsScreen(vm: AppViewModel) {
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        Spacer(Modifier.height(4.dp))
+                                        // هدف پرداخت: مشخص می‌کند این پول برای جمع کردن چه چیزی بوده (خواسته ⑦)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            p.purposeList().forEach { pp ->
+                                                StatusChip(
+                                                    purposeSummary(listOf(pp)),
+                                                    when (pp) {
+                                                        PayPurpose.CHARGE -> MaterialTheme.colorScheme.primary
+                                                        PayPurpose.BILLS -> Color(0xFF2980B9)
+                                                        PayPurpose.BASIC -> Color(0xFF8E44AD)
+                                                        PayPurpose.CATEGORY -> Color(0xFFD35400)
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                     Text(
                                         Fmt.money(p.amount, rial),
@@ -218,6 +238,12 @@ private fun PaymentDialog(
         )
     }
     var receiptNo by remember { mutableStateOf(initial?.receiptNo ?: "") }
+    var purposes by remember {
+        mutableStateOf(
+            if (initial != null && initial.purpose.isNotBlank()) initial.purposeList().toSet()
+            else setOf(PayPurpose.CHARGE)
+        )
+    }
     var bank by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var pick by remember { mutableStateOf(ReceiptPick()) }
@@ -249,6 +275,7 @@ private fun PaymentDialog(
                     methodIdx,
                     modifier = Modifier.fillMaxWidth()
                 ) { methodIdx = it }
+                PayPurposeSelector(selected = purposes) { purposes = it }
                 OutlinedTextField(
                     value = receiptNo, onValueChange = { receiptNo = it },
                     label = { Text("شماره رسید پرداخت (در صورت وجود)") },
@@ -284,7 +311,8 @@ private fun PaymentDialog(
                         receiptNo = receiptNo.trim(),
                         note = note.trim(),
                         createdAt = initial?.createdAt ?: System.currentTimeMillis(),
-                        receiptPath = initial?.receiptPath
+                        receiptPath = initial?.receiptPath,
+                        purpose = purposes.joinToString(",") { it.name }
                     )
                     onSave(p, if (initial == null) bank else false, pick)
                 }
