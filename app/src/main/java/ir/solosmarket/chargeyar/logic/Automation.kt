@@ -140,6 +140,8 @@ object Automation {
                         paidJ = "",
                         paidEpoch = 0,
                         fishNo = "",
+                        paidStages = 0,
+                        paidAmount = 0,
                         createdAt = System.currentTimeMillis()
                     )
                 )

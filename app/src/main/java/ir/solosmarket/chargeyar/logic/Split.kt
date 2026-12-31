@@ -211,7 +211,9 @@ object Split {
                     paidFixed[p.unitId] = (paidFixed[p.unitId] ?: 0L) + p.amount
                 }
             }
-            units.forEach { u -> out[u.id] = UnitDebt(dueFixed, u.initialDebt, paidFixed[u.id] ?: 0L) }
+            units.forEach { u ->
+                out[u.id] = UnitDebt.of(dueFixed, u.initialDebt, paidFixed[u.id] ?: 0L)
+            }
             return out
         }
         // هر هزینه فقط در «اولین دوره‌ای که بازه‌اش آن را در بر می‌گیرد» حساب می‌شود؛
@@ -232,23 +234,42 @@ object Split {
                 due[l.unitId] = (due[l.unitId] ?: 0L) + l.total
             }
         }
-        units.forEach { u -> out[u.id] = UnitDebt(due[u.id] ?: 0L, u.initialDebt, paidAll[u.id] ?: 0L) }
+        units.forEach { u -> out[u.id] = UnitDebt.of(due[u.id] ?: 0L, u.initialDebt, paidAll[u.id] ?: 0L) }
         return out
     }
 }
 
-/** تفکیک وضعیت مالی یک واحد برای نمایش شفاف «چرا بدهکار/بستانکار است» */
+/** تفکیک وضعیت مالی یک واحد برای نمایش شفاف «چرا بدهکار/بستانکار است»
+ *
+ *  خواسته ۱.۵: وقتی واحد بدهی قبلی‌اش را پرداخت کرده، دیگر نباید در توضیحات آن واحد نمایش داده شود.
+ *  برای این کار پرداخت‌های ثبت‌شده ابتدا بدهی قبلی را می‌پوشانند (paidInitial) و باقیِ پرداخت
+ *  به سهم شارژ تعلق می‌گیرد؛ مانده کل دقیقاً مثل قبل است:
+ *  balance = due + (initial − paidInitial) − (paid − paidInitial) = due + initial − paid */
 data class UnitDebt(
-    val due: Long,      // جمع سهم شارژ (دوره‌ها یا شارژ ثابت)
-    val initial: Long,  // بدهی قبلی (مانده قبل از شروع ثبت در برنامه)
-    val paid: Long      // جمع پرداخت‌های ثبت‌شده
+    val due: Long,          // جمع سهم شارژ (دوره‌ها یا شارژ ثابت)
+    val initial: Long,      // بدهی قبلی ثبت‌شده واحد
+    val paid: Long,         // جمع پرداخت‌های ثبت‌شده
+    val paidInitial: Long = 0 // بخشی از پرداخت‌ها که بدهی قبلی را پوشانده است
 ) {
-    val balance: Long get() = due + initial - paid
+    /** باقیمانده بدهی قبلی؛ وقتی صفر است دیگر در توضیحات واحد نمایش داده نمی‌شود */
+    val initialRemaining: Long get() = (initial - paidInitial).coerceAtLeast(0L)
+    /** پرداخت‌هایی که سهم شارژ را پوشانده‌اند */
+    val paidCharge: Long get() = paid - paidInitial
+    val balance: Long get() = due + initialRemaining - paidCharge
+
+    companion object {
+        fun of(due: Long, initial: Long, paid: Long): UnitDebt {
+            val pi = initial.coerceAtLeast(0L).coerceAtMost(paid.coerceAtLeast(0L))
+            return UnitDebt(due, initial, paid, pi)
+        }
+    }
 }
 
 object Calc {
 
-    /** موجودی صندوق = موجودی اولیه + پرداخت‌ها + درآمدها − هزینه‌ها − هزینه‌های اساسی */
+    /** موجودی صندوق = موجودی اولیه + پرداخت‌ها + درآمدها − هزینه‌های پرداخت‌شده −
+     *  هزینه‌های اساسی که واقعاً پرداخت شده‌اند (خواسته ۱.۵: کسر از صندوق فقط با ثبت پرداخت
+     *  در هر مرحله انجام می‌شود، نه با ثبت هزینه) */
     fun fundBalance(
         start: Long,
         payments: List<Payment>,
@@ -257,5 +278,14 @@ object Calc {
         basics: List<ir.solosmarket.chargeyar.data.BasicExpense> = emptyList()
     ): Long =
         start + payments.sumOf { it.amount } + incomes.sumOf { it.amount } -
-                expenses.sumOf { it.amount } - basics.sumOf { it.amount }
+                expenses.filter { it.paid }.sumOf { it.amount } -
+                basics.sumOf { it.paidAmount.coerceAtLeast(0L) }
+
+    /** جمع هزینه‌ها و قبض‌های پرداخت‌نشده (در انتظار وصول/پرداخت) */
+    fun unpaidExpenses(expenses: List<Expense>): Long =
+        expenses.filter { !it.paid }.sumOf { it.amount }
+
+    /** جمع باقیمانده پرداخت هزینه‌های اساسی (ثبت‌شده ولی هنوز کامل پرداخت نشده) */
+    fun pendingBasics(basics: List<ir.solosmarket.chargeyar.data.BasicExpense>): Long =
+        basics.sumOf { (it.amount - it.paidAmount).coerceAtLeast(0L) }
 }
