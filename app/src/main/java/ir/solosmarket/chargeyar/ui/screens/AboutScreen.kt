@@ -121,7 +121,7 @@ fun AboutScreen(vm: AppViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                "نسخه " + Fmt.toFa("1.3.1"),
+                "نسخه " + Fmt.toFa("1.4.0"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -153,6 +153,9 @@ fun AboutScreen(vm: AppViewModel) {
                     "گزارش بدهی/بستانکاری هر واحد با تفکیک شفاف و چاپ آن",
                     "داشبورد مدیر با نمودار ۶ ماه اخیر",
                     "یادآوری ماهانه پرداخت و پشتیبان‌گیری فایل",
+                    "وارد کردن شماره تماس واحد از دفترچه تلفن گوشی",
+                    "تعیین هدف هر پرداخت: شارژ، قبض‌ها، هزینه‌های اساسی یا دسته‌بندی",
+                    "دریافت هزینه هر دسته از مالک یا مستأجر",
                     "تقویم شمسی و واحد پول " + if (rial) "ریال" else "تومان"
                 ).forEach {
                     Text("• " + it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))

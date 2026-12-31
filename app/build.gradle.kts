@@ -12,8 +12,8 @@ android {
         applicationId = "ir.solosmarket.chargeyar"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3.1"
+        versionCode = 5
+        versionName = "1.4.0"
     }
 
     val ksFile = file("release.keystore")
