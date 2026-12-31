@@ -22,6 +22,12 @@ import kotlinx.coroutines.flow.Flow
 enum class SplitMethod { PERSON, UNIT, AREA, MIXED }
 enum class PayMethod { CASH, CARD, CHEQUE, OTHER }
 
+/** منبع پرداخت هزینه اساسی — خواسته ۱.۵: از صندوق پرداخت شود یا از واحدها تسهیم شود */
+enum class BasicSource { FUND, UNITS }
+
+/** برچسب مراحل پرداخت: "پرداخت مرحله n از N" یا "قسط n از N" */
+enum class StageMode { STAGE, INSTALLMENT }
+
 /** هدف پرداخت واحد — خواسته ⑦: مدیر مشخص می‌کند پول پرداختی برای چه چیزی جمع شده */
 enum class PayPurpose { CHARGE, BILLS, BASIC, CATEGORY }
 
@@ -76,6 +82,27 @@ fun payerTypeLabel(p: PayerType): String = when (p) {
     PayerType.TENANT -> "مستأجر"
 }
 
+/** منبع پرداخت هزینه اساسی */
+fun basicSource(b: BasicExpense): BasicSource =
+    runCatching { BasicSource.valueOf(b.source) }.getOrDefault(BasicSource.FUND)
+
+fun basicSourceLabel(b: BasicExpense): String = when (basicSource(b)) {
+    BasicSource.FUND -> "از صندوق"
+    BasicSource.UNITS -> "از واحدها"
+}
+
+fun basicSplitMethod(b: BasicExpense): SplitMethod =
+    runCatching { SplitMethod.valueOf(b.splitMethod) }.getOrDefault(SplitMethod.UNIT)
+
+/** برچسب مرحله جاری/بعدی: "پرداخت مرحله ۲ از ۴ مرحله" یا "قسط ۲ از ۴ قسط" */
+fun basicStageLabel(b: BasicExpense, stage: Int): String {
+    val total = if (b.installments > 1) b.installments else 1
+    return when (runCatching { StageMode.valueOf(b.stageMode) }.getOrDefault(StageMode.STAGE)) {
+        StageMode.INSTALLMENT -> "قسط " + stage + " از " + total + " قسط"
+        else -> "پرداخت مرحله " + stage + " از " + total + " مرحله"
+    }
+}
+
 /** نام ساکن واحد (مستأجر در صورت اجاره، وگرنه مالک) */
 fun UnitEntity.residentName(): String =
     if (occupantType == OccupantType.TENANT) tenantName else ownerName
@@ -120,7 +147,13 @@ data class Expense(
     @ColumnInfo(defaultValue = "") val receiptNo: String = "",
     val createdAt: Long = 0,
     @ColumnInfo(defaultValue = "ONCE") val recurrence: Recurrence = Recurrence.ONCE,
-    @ColumnInfo(defaultValue = "0") val refTemplateId: Long = 0
+    @ColumnInfo(defaultValue = "0") val refTemplateId: Long = 0,
+    /** وضعیت پرداخت هزینه/قبض (خواسته ۱.۵): فقط هزینه‌های پرداخت‌شده از صندوق کسر می‌شوند؛
+     *  ردیف‌های قدیمی در مهاجرت به «پرداخت‌شده» تنظیم می‌شوند تا موجودی صندوق تغییری نکند */
+    @ColumnInfo(defaultValue = "0") val paid: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val paidEpoch: Long = 0,
+    @ColumnInfo(defaultValue = "") val paidJ: String = "",
+    @ColumnInfo(defaultValue = "") val fishNo: String = ""
 )
 
 @Entity(tableName = "payments")
@@ -237,7 +270,7 @@ data class FixedCharge(
     val createdAt: Long = 0
 )
 
-/** هزینه‌های اساسی (خواسته ⑥) — هزینه‌های پایه ساختمان خارج از شارژ و قبض واحدها؛ فقط صندوق را کم می‌کنند */
+/** هزینه‌های اساسی (خواسته ⑥) — هزینه‌های پایه ساختمان خارج از شارژ و قبض واحدها */
 @Entity(tableName = "basic_expenses")
 data class BasicExpense(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -254,7 +287,19 @@ data class BasicExpense(
     val paidEpoch: Long = 0,
     val paidJ: String = "",
     val fishNo: String = "",
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    /** منبع پرداخت: صندوق یا تسهیم بین واحدها (خواسته ۱.۵) */
+    @ColumnInfo(defaultValue = "FUND") val source: String = "FUND",
+    /** روش تسهیم بین واحدها وقتی منبع = UNITS است: PERSON / UNIT / AREA */
+    @ColumnInfo(defaultValue = "UNIT") val splitMethod: String = "UNIT",
+    /** تعداد مراحل/اقساط؛ ۱ یعنی پرداخت یک‌جا */
+    @ColumnInfo(defaultValue = "1") val installments: Int = 1,
+    /** برچسب مراحل: "مرحله" یا "قسط" */
+    @ColumnInfo(defaultValue = "STAGE") val stageMode: String = "STAGE",
+    /** تعداد مراحل پرداخت‌شده تا کنون */
+    @ColumnInfo(defaultValue = "0") val paidStages: Int = 0,
+    /** جمع مبلغی که واقعاً پرداخت شده (همان که از صندوق کسر می‌شود) */
+    @ColumnInfo(defaultValue = "0") val paidAmount: Long = 0
 )
 
 data class ExpenseWithCategory(
@@ -526,7 +571,7 @@ interface BasicDao {
         BankAccount::class, BankTx::class, CalendarEvent::class, FixedCharge::class,
         BasicExpense::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -578,6 +623,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 -> v6: وضعیت پرداخت هزینه/قبض + منبع و تسهیم و اقساط هزینه‌های اساسی.
+         *  ردیف‌های قدیمی هزینه‌ها «پرداخت‌شده» و هزینه‌های اساسی مطابق وضعیت قبلی تنظیم می‌شوند
+         *  تا موجودی صندوق کاربران فعلی بدون تغییر بماند. */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN paid INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN paidEpoch INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN paidJ TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN fishNo TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE expenses SET paid = 1")
+                db.execSQL("ALTER TABLE basic_expenses ADD COLUMN source TEXT NOT NULL DEFAULT 'FUND'")
+                db.execSQL("ALTER TABLE basic_expenses ADD COLUMN splitMethod TEXT NOT NULL DEFAULT 'UNIT'")
+                db.execSQL("ALTER TABLE basic_expenses ADD COLUMN stageMode TEXT NOT NULL DEFAULT 'STAGE'")
+                db.execSQL("ALTER TABLE basic_expenses ADD COLUMN installments INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE basic_expenses ADD COLUMN paidStages INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE basic_expenses ADD COLUMN paidAmount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE basic_expenses SET paidAmount = CASE WHEN paid=1 THEN amount ELSE 0 END, " +
+                            "paidStages = CASE WHEN paid=1 THEN 1 ELSE 0 END"
+                )
+            }
+        }
+
         /** v1 -> v2: keeps all existing user data, adds receipt numbers, bank, events, fixed charge */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -593,7 +661,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(ctx: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "chargeyar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigration()
                 .build().also { inst = it }
         }
